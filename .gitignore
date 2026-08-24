@@ -1,0 +1,9 @@
+.env
+node_modules/
+server/echomind.db
+server/echomind.db-journal
+server/echomind.db-wal
+server/echomind.db-shm
+server/media/
+server/*.log
+.claude/settings.local.json

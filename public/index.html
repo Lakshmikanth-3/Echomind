@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>EchoMind — Brand Voice Repurposing Agent</title>
+<link rel="stylesheet" href="/style.css" />
+<script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">EchoMind<span class="dot">.</span></div>
+  <div class="creator-box">
+    <span id="creatorName">loading…</span>
+    <button id="editCreatorBtn" class="link-btn">edit</button>
+  </div>
+</header>
+
+<div id="nudgeBanner" class="nudge hidden"></div>
+
+<main class="layout">
+  <section class="col col-left">
+    <div class="card">
+      <h2>New source content</h2>
+      <p class="hint">Paste a real transcript, post, or long-form text. EchoMind repurposes it in your learned voice.</p>
+      <textarea id="rawText" rows="6" placeholder="Paste real source content here..."></textarea>
+      <div class="formats">
+        <label><input type="checkbox" value="x_thread" checked /> X thread</label>
+        <label><input type="checkbox" value="instagram" checked /> Instagram</label>
+        <label><input type="checkbox" value="linkedin" checked /> LinkedIn</label>
+        <label><input type="checkbox" value="shorts_script" checked /> Shorts script</label>
+      </div>
+      <button id="ingestBtn" class="primary">Ingest &amp; generate</button>
+      <p id="ingestStatus" class="status-line"></p>
+    </div>
+
+    <div class="card">
+      <h2>Content history</h2>
+      <div id="contentList" class="content-list"></div>
+    </div>
+  </section>
+
+  <section class="col col-main">
+    <div id="draftsPanel" class="card">
+      <h2>Drafts</h2>
+      <p class="hint">Select a content item on the left to see its drafts.</p>
+      <div id="draftsList"></div>
+    </div>
+
+    <div class="card">
+      <h2>Live memory graph</h2>
+      <p class="hint">Grows as feedback is submitted. Nodes = memory entries and drafts; edges = which memory shaped which draft.</p>
+      <div id="memoryGraph" class="graph"></div>
+    </div>
+  </section>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

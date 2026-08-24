@@ -1,0 +1,571 @@
+require("dotenv").config({ path: require("path").join(__dirname, "..", "..", ".env") });
+const express = require("express");
+const cors = require("cors");
+const { randomUUID } = require("crypto");
+const path = require("path");
+const fs = require("fs");
+const db = require("./db");
+const { askMind } = require("./minds");
+const { generateImage } = require("./image");
+
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: "2mb" }));
+app.use(express.static(path.join(__dirname, "..", "..", "public")));
+
+const MEDIA_DIR = path.join(__dirname, "..", "media");
+const IMAGES_DIR = path.join(MEDIA_DIR, "images");
+fs.mkdirSync(IMAGES_DIR, { recursive: true });
+app.use("/media", express.static(MEDIA_DIR));
+
+const CONFIDENCE_THRESHOLD = 2; // fewer than N approved examples => flag as low-confidence
+const DEFAULT_FORMATS = ["x_thread", "instagram", "linkedin", "shorts_script"];
+const FORMAT_LABELS = {
+  x_thread: "an X (Twitter) thread of 5-7 numbered posts",
+  instagram: "an Instagram caption with relevant hashtags",
+  linkedin: "a LinkedIn post",
+  shorts_script: "a 30-60 second Shorts/Reels script with scene directions",
+};
+const CONVERSATION_ALIAS = process.env.MINDS_CONVERSATION_ALIAS || "echomind-main";
+
+// ---------- Creator (single-workspace MVP) ----------
+
+function getOrCreateCreator() {
+  let creator = db.prepare("SELECT * FROM creators LIMIT 1").get();
+  if (!creator) {
+    const id = randomUUID();
+    db.prepare(
+      "INSERT INTO creators (id, name, platforms, created_at) VALUES (?, ?, ?, ?)"
+    ).run(id, "Unnamed Creator", "[]", new Date().toISOString());
+    creator = db.prepare("SELECT * FROM creators WHERE id = ?").get(id);
+  }
+  return { ...creator, platforms: JSON.parse(creator.platforms) };
+}
+
+app.get("/api/creator", (req, res) => {
+  res.json(getOrCreateCreator());
+});
+
+app.put("/api/creator", (req, res) => {
+  const { name, platforms } = req.body;
+  const creator = getOrCreateCreator();
+  db.prepare("UPDATE creators SET name = ?, platforms = ? WHERE id = ?").run(
+    name || creator.name,
+    JSON.stringify(platforms || creator.platforms),
+    creator.id
+  );
+  res.json({ ...creator, name: name || creator.name, platforms: platforms || creator.platforms });
+});
+
+// ---------- Memory helpers ----------
+
+function allMemoryEntries(creatorId) {
+  return db
+    .prepare("SELECT * FROM memory_entries WHERE creator_id = ? ORDER BY created_at ASC")
+    .all(creatorId);
+}
+
+function memoryVersion(creatorId) {
+  return db
+    .prepare("SELECT COUNT(*) AS c FROM memory_entries WHERE creator_id = ?")
+    .get(creatorId).c;
+}
+
+function insertMemoryEntry(creatorId, category, content, format, sourceDraftId, modality = "text") {
+  const id = randomUUID();
+  const version = memoryVersion(creatorId) + 1;
+  db.prepare(
+    `INSERT INTO memory_entries (id, creator_id, version, category, format, content, source_draft_id, modality, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, creatorId, version, category, format || null, content, sourceDraftId || null, modality, new Date().toISOString());
+  return id;
+}
+
+function selectMemoryForGeneration(creatorId, format) {
+  const entries = allMemoryEntries(creatorId).filter((e) => e.modality === "text");
+  const byCat = (cat) => entries.filter((e) => e.category === cat);
+  const tone = byCat("tone").slice(-3);
+  const banned = byCat("banned_phrase").slice(-5);
+  const structures = byCat("preferred_structure").slice(-2);
+  const formatApproved = entries.filter((e) => e.category === "approved_example" && e.format === format);
+  const generalApproved = entries.filter((e) => e.category === "approved_example" && !e.format);
+  const approved = [...formatApproved, ...generalApproved].slice(-3);
+  const rejected = byCat("rejected_example").slice(-2);
+  return { tone, banned, structures, approved, rejected, all: [...tone, ...banned, ...structures, ...approved, ...rejected] };
+}
+
+function approvedCountForFormat(creatorId, format, modality = "text") {
+  return db
+    .prepare(
+      `SELECT COUNT(*) AS c FROM memory_entries
+       WHERE creator_id = ? AND category = 'approved_example' AND modality = ? AND (format = ? OR format IS NULL)`
+    )
+    .get(creatorId, modality, format).c;
+}
+
+// ---------- Visual memory (image generation, FR-15/FR-20-23) ----------
+
+const PLATFORM_IMAGE_LABELS = {
+  x_thread: "a cover/header image for an X (Twitter) thread",
+  instagram: "an Instagram feed post image",
+  linkedin: "a supporting visual for a LinkedIn post",
+  shorts_script: "a vertical thumbnail/cover image for a YouTube Short or Reel",
+};
+const PLATFORM_ASPECT_RATIO = {
+  x_thread: "16:9",
+  instagram: "4:5",
+  linkedin: "1:1",
+  shorts_script: "9:16",
+};
+const DEFAULT_IMAGE_PLATFORMS = ["instagram"];
+
+function selectVisualMemoryForGeneration(creatorId, platform) {
+  const entries = allMemoryEntries(creatorId).filter((e) => e.modality === "visual");
+  const byCat = (cat) => entries.filter((e) => e.category === cat);
+  const colors = byCat("visual_color").slice(-3);
+  const typography = byCat("visual_typography").slice(-2);
+  const style = byCat("visual_style").slice(-5);
+  const composition = byCat("visual_composition").slice(-2);
+  const formatApproved = entries.filter((e) => e.category === "approved_example" && e.format === platform);
+  const generalApproved = entries.filter((e) => e.category === "approved_example" && !e.format);
+  const approved = [...formatApproved, ...generalApproved].slice(-3);
+  const rejected = byCat("rejected_example").slice(-2);
+  return {
+    colors,
+    typography,
+    style,
+    composition,
+    approved,
+    rejected,
+    all: [...colors, ...typography, ...style, ...composition, ...approved, ...rejected],
+  };
+}
+
+function buildImagePrompt(sourceText, platform, memory) {
+  const parts = [];
+  parts.push(
+    `Create ${PLATFORM_IMAGE_LABELS[platform] || platform} that visually represents the ideas in the source content below, matching this creator's established visual identity.`
+  );
+  if (memory.colors.length) parts.push(`Preferred colors/theme: ${memory.colors.map((t) => t.content).join("; ")}`);
+  if (memory.typography.length) parts.push(`Typography style: ${memory.typography.map((t) => t.content).join("; ")}`);
+  if (memory.style.length) parts.push(`Visual style notes: ${memory.style.map((t) => t.content).join("; ")}`);
+  if (memory.composition.length) parts.push(`Composition preferences: ${memory.composition.map((t) => t.content).join("; ")}`);
+  if (memory.approved.length) {
+    parts.push(`Match the feel of these previously approved images (described):\n${memory.approved.map((t) => "- " + t.content).join("\n")}`);
+  }
+  if (memory.rejected.length) {
+    parts.push(`Avoid the qualities of these previously rejected images (described):\n${memory.rejected.map((t) => "- " + t.content).join("\n")}`);
+  }
+  parts.push(`Source content:\n"""\n${sourceText.slice(0, 1500)}\n"""`);
+  parts.push(`Clean, professional, platform-appropriate composition. No embedded text/words in the image unless essential.`);
+  return parts.join("\n\n");
+}
+
+function buildGenerationPrompt(sourceText, format, memory) {
+  const parts = [];
+  parts.push(`Generate ${FORMAT_LABELS[format] || format} that repurposes the source content below, written in this creator's established voice.`);
+  if (memory.tone.length) parts.push(`Voice tone to use: ${memory.tone.map((t) => t.content).join("; ")}`);
+  if (memory.banned.length) parts.push(`Phrases or tones to avoid: ${memory.banned.map((t) => t.content).join("; ")}`);
+  if (memory.structures.length) parts.push(`Preferred structure: ${memory.structures.map((t) => t.content).join("; ")}`);
+  if (memory.approved.length) {
+    parts.push(`Examples of approved past output (match this style):\n${memory.approved.map((t) => "- " + t.content).join("\n")}`);
+  }
+  if (memory.rejected.length) {
+    parts.push(`Examples of REJECTED past output (do NOT write like this):\n${memory.rejected.map((t) => "- " + t.content).join("\n")}`);
+  }
+  parts.push(`Source content:\n"""\n${sourceText.slice(0, 4000)}\n"""`);
+  parts.push(`Return ONLY the final draft text. No preamble, no explanation, no markdown headers, no meta-commentary.`);
+  return parts.join("\n\n");
+}
+
+// ---------- Content ingestion (FR-1, FR-2) ----------
+
+app.post("/api/content", (req, res) => {
+  const { raw_text, formats } = req.body;
+  if (!raw_text || !raw_text.trim()) {
+    return res.status(400).json({ error: "raw_text is required" });
+  }
+  const creator = getOrCreateCreator();
+  const contentId = randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO content_items (id, creator_id, raw_text, created_at) VALUES (?, ?, ?, ?)"
+  ).run(contentId, creator.id, raw_text.trim(), now);
+
+  const plannedFormats = formats && formats.length ? formats : DEFAULT_FORMATS;
+  const campaignId = randomUUID();
+  db.prepare(
+    `INSERT INTO campaigns (id, content_item_id, planned_formats, completed_formats, status, last_touched_at)
+     VALUES (?, ?, ?, ?, 'open', ?)`
+  ).run(campaignId, contentId, JSON.stringify(plannedFormats), "[]", now);
+
+  res.json({
+    content_item: { id: contentId, creator_id: creator.id, raw_text, created_at: now },
+    campaign: { id: campaignId, content_item_id: contentId, planned_formats: plannedFormats, completed_formats: [], status: "open" },
+  });
+});
+
+app.get("/api/content", (req, res) => {
+  const creator = getOrCreateCreator();
+  const items = db
+    .prepare("SELECT * FROM content_items WHERE creator_id = ? ORDER BY created_at DESC")
+    .all(creator.id);
+  res.json(items);
+});
+
+// ---------- Generation (FR-3, FR-4) ----------
+
+app.post("/api/content/:id/generate", async (req, res) => {
+  const contentItem = db.prepare("SELECT * FROM content_items WHERE id = ?").get(req.params.id);
+  if (!contentItem) return res.status(404).json({ error: "content item not found" });
+
+  const campaign = db.prepare("SELECT * FROM campaigns WHERE content_item_id = ?").get(contentItem.id);
+  const planned = JSON.parse(campaign.planned_formats);
+  const completed = JSON.parse(campaign.completed_formats);
+  const requestedFormats = req.body.formats && req.body.formats.length
+    ? req.body.formats
+    : planned.filter((f) => !completed.includes(f));
+
+  if (!requestedFormats.length) {
+    return res.status(400).json({ error: "no formats to generate; all planned formats already completed" });
+  }
+
+  const results = [];
+  for (const format of requestedFormats) {
+    try {
+      const memory = selectMemoryForGeneration(contentItem.creator_id, format);
+      const prompt = buildGenerationPrompt(contentItem.raw_text, format, memory);
+      const draftText = await askMind(CONVERSATION_ALIAS, prompt);
+
+      const approvedCount = approvedCountForFormat(contentItem.creator_id, format);
+      const confidenceFlag = approvedCount < CONFIDENCE_THRESHOLD;
+      const confidenceReason = confidenceFlag
+        ? `Limited voice data for this format (${approvedCount} approved example${approvedCount === 1 ? "" : "s"} on file) — treating as a first draft.`
+        : null;
+
+      const draftId = randomUUID();
+      const now = new Date().toISOString();
+      db.prepare(
+        `INSERT INTO drafts (id, content_item_id, format, text, memory_version, memory_citations, confidence_flag, confidence_reason, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+      ).run(
+        draftId,
+        contentItem.id,
+        format,
+        draftText,
+        memoryVersion(contentItem.creator_id),
+        JSON.stringify(memory.all.map((m) => ({ id: m.id, category: m.category, content: m.content }))),
+        confidenceFlag ? 1 : 0,
+        confidenceReason,
+        now
+      );
+
+      results.push(db.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId));
+    } catch (err) {
+      results.push({ format, error: err.message });
+    }
+  }
+
+  db.prepare("UPDATE campaigns SET last_touched_at = ? WHERE id = ?").run(new Date().toISOString(), campaign.id);
+
+  res.json({ drafts: results.map(normalizeDraft) });
+});
+
+function normalizeDraft(d) {
+  if (d.error) return d;
+  return { ...d, memory_citations: JSON.parse(d.memory_citations), confidence_flag: !!d.confidence_flag };
+}
+
+app.get("/api/content/:id/drafts", (req, res) => {
+  const drafts = db
+    .prepare("SELECT * FROM drafts WHERE content_item_id = ? ORDER BY created_at ASC")
+    .all(req.params.id);
+  res.json(drafts.map(normalizeDraft));
+});
+
+// ---------- Feedback loop (FR-8, FR-9) ----------
+
+app.post("/api/drafts/:id/feedback", (req, res) => {
+  const { status, note } = req.body;
+  if (!["approved", "rejected", "edited"].includes(status)) {
+    return res.status(400).json({ error: "status must be approved, rejected, or edited" });
+  }
+  const draft = db.prepare("SELECT * FROM drafts WHERE id = ?").get(req.params.id);
+  if (!draft) return res.status(404).json({ error: "draft not found" });
+
+  const contentItem = db.prepare("SELECT * FROM content_items WHERE id = ?").get(draft.content_item_id);
+
+  db.prepare("UPDATE drafts SET status = ?, feedback_note = ? WHERE id = ?").run(status, note || null, draft.id);
+
+  if (status === "approved") {
+    insertMemoryEntry(contentItem.creator_id, "approved_example", draft.text.slice(0, 2000), draft.format, draft.id);
+  } else if (status === "rejected") {
+    insertMemoryEntry(contentItem.creator_id, "rejected_example", draft.text.slice(0, 2000), draft.format, draft.id);
+    if (note) insertMemoryEntry(contentItem.creator_id, "banned_phrase", note, draft.format, draft.id);
+  } else if (status === "edited") {
+    if (note) insertMemoryEntry(contentItem.creator_id, "tone", note, draft.format, draft.id);
+  }
+
+  // continuity bookkeeping
+  const campaign = db.prepare("SELECT * FROM campaigns WHERE content_item_id = ?").get(draft.content_item_id);
+  if (campaign && status === "approved") {
+    const completed = new Set(JSON.parse(campaign.completed_formats));
+    completed.add(draft.format);
+    const planned = JSON.parse(campaign.planned_formats);
+    const isComplete = planned.every((f) => completed.has(f));
+    db.prepare(
+      "UPDATE campaigns SET completed_formats = ?, status = ?, last_touched_at = ? WHERE id = ?"
+    ).run(JSON.stringify([...completed]), isComplete ? "complete" : "open", new Date().toISOString(), campaign.id);
+  }
+
+  res.json(normalizeDraft(db.prepare("SELECT * FROM drafts WHERE id = ?").get(draft.id)));
+});
+
+// ---------- Continuity / autonomous follow-up (FR-10 to FR-13) ----------
+
+app.get("/api/campaigns/open", (req, res) => {
+  const creator = getOrCreateCreator();
+  const rows = db
+    .prepare(
+      `SELECT campaigns.*, content_items.raw_text, content_items.created_at AS content_created_at
+       FROM campaigns
+       JOIN content_items ON content_items.id = campaigns.content_item_id
+       WHERE campaigns.status = 'open' AND content_items.creator_id = ?
+       ORDER BY campaigns.last_touched_at ASC`
+    )
+    .all(creator.id);
+
+  const nudges = rows.map((r) => {
+    const planned = JSON.parse(r.planned_formats);
+    const completed = JSON.parse(r.completed_formats);
+    const outstanding = planned.filter((f) => !completed.includes(f));
+    return {
+      campaign_id: r.id,
+      content_item_id: r.content_item_id,
+      content_preview: r.raw_text.slice(0, 120),
+      planned_formats: planned,
+      completed_formats: completed,
+      outstanding_formats: outstanding,
+      last_touched_at: r.last_touched_at,
+    };
+  });
+
+  res.json(nudges);
+});
+
+// ---------- Voice Consistency Score (FR-14) ----------
+
+app.get("/api/content/:id/score", async (req, res) => {
+  const { format } = req.query;
+  const draft = db
+    .prepare(
+      "SELECT * FROM drafts WHERE content_item_id = ? AND format = ? ORDER BY created_at DESC LIMIT 1"
+    )
+    .get(req.params.id, format);
+  if (!draft) return res.status(404).json({ error: "no draft found for this format" });
+
+  const contentItem = db.prepare("SELECT * FROM content_items WHERE id = ?").get(req.params.id);
+  const approved = db
+    .prepare(
+      `SELECT * FROM memory_entries WHERE creator_id = ? AND category = 'approved_example' AND modality = 'text' ORDER BY created_at DESC LIMIT 5`
+    )
+    .all(contentItem.creator_id);
+
+  if (!approved.length) {
+    return res.json({ score: null, basis: 0, reason: "No approved examples yet to compare against." });
+  }
+
+  const prompt = `Rate how closely this DRAFT matches the writing style of these APPROVED examples, on a scale of 0-100 (100 = indistinguishable style).
+
+APPROVED EXAMPLES:
+${approved.map((a) => "- " + a.content).join("\n")}
+
+DRAFT:
+"""
+${draft.text}
+"""
+
+Respond with ONLY the integer score, nothing else.`;
+
+  try {
+    const reply = await askMind(CONVERSATION_ALIAS, prompt);
+    const match = reply.match(/\d+/);
+    const score = match ? Math.max(0, Math.min(100, parseInt(match[0], 10))) : null;
+    res.json({ score, basis: approved.length });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+// ---------- Image generation (FR-20-23) ----------
+
+app.post("/api/content/:id/images", async (req, res) => {
+  const contentItem = db.prepare("SELECT * FROM content_items WHERE id = ?").get(req.params.id);
+  if (!contentItem) return res.status(404).json({ error: "content item not found" });
+
+  const platforms = req.body.platforms && req.body.platforms.length ? req.body.platforms : DEFAULT_IMAGE_PLATFORMS;
+  const results = [];
+  for (const platform of platforms) {
+    try {
+      const memory = selectVisualMemoryForGeneration(contentItem.creator_id, platform);
+      const prompt = buildImagePrompt(contentItem.raw_text, platform, memory);
+      const aspectRatio = PLATFORM_ASPECT_RATIO[platform] || "1:1";
+      const { buffer, mediaType, costUsd, model } = await generateImage(prompt, { aspectRatio });
+
+      const ext = mediaType.includes("png") ? "png" : mediaType.includes("webp") ? "webp" : "jpg";
+      const imageId = randomUUID();
+      const filename = `${imageId}.${ext}`;
+      fs.writeFileSync(path.join(IMAGES_DIR, filename), buffer);
+
+      const approvedCount = approvedCountForFormat(contentItem.creator_id, platform, "visual");
+      const confidenceFlag = approvedCount < CONFIDENCE_THRESHOLD;
+      const confidenceReason = confidenceFlag
+        ? `Limited visual identity data for this format (${approvedCount} approved example${approvedCount === 1 ? "" : "s"} on file) — treating as a first draft.`
+        : null;
+
+      const now = new Date().toISOString();
+      db.prepare(
+        `INSERT INTO image_assets (id, content_item_id, platform, prompt, aspect_ratio, provider, image_url, cost_usd, memory_citations, confidence_flag, confidence_reason, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+      ).run(
+        imageId,
+        contentItem.id,
+        platform,
+        prompt,
+        aspectRatio,
+        model,
+        `/media/images/${filename}`,
+        costUsd,
+        JSON.stringify(memory.all.map((m) => ({ id: m.id, category: m.category, content: m.content }))),
+        confidenceFlag ? 1 : 0,
+        confidenceReason,
+        now
+      );
+
+      results.push(db.prepare("SELECT * FROM image_assets WHERE id = ?").get(imageId));
+    } catch (err) {
+      results.push({ platform, error: err.message });
+    }
+  }
+
+  res.json({ images: results.map(normalizeImage) });
+});
+
+function normalizeImage(img) {
+  if (img.error) return img;
+  return { ...img, memory_citations: JSON.parse(img.memory_citations), confidence_flag: !!img.confidence_flag };
+}
+
+app.get("/api/content/:id/images", (req, res) => {
+  const images = db
+    .prepare("SELECT * FROM image_assets WHERE content_item_id = ? ORDER BY created_at ASC")
+    .all(req.params.id);
+  res.json(images.map(normalizeImage));
+});
+
+app.post("/api/images/:id/feedback", (req, res) => {
+  const { status, note } = req.body;
+  if (!["approved", "rejected", "edited"].includes(status)) {
+    return res.status(400).json({ error: "status must be approved, rejected, or edited" });
+  }
+  const image = db.prepare("SELECT * FROM image_assets WHERE id = ?").get(req.params.id);
+  if (!image) return res.status(404).json({ error: "image not found" });
+
+  const contentItem = db.prepare("SELECT * FROM content_items WHERE id = ?").get(image.content_item_id);
+  db.prepare("UPDATE image_assets SET status = ?, feedback_note = ? WHERE id = ?").run(status, note || null, image.id);
+
+  if (status === "approved") {
+    insertMemoryEntry(contentItem.creator_id, "approved_example", image.prompt.slice(0, 2000), image.platform, image.id, "visual");
+  } else if (status === "rejected") {
+    insertMemoryEntry(contentItem.creator_id, "rejected_example", image.prompt.slice(0, 2000), image.platform, image.id, "visual");
+    if (note) insertMemoryEntry(contentItem.creator_id, "visual_style", note, image.platform, image.id, "visual");
+  } else if (status === "edited") {
+    if (note) insertMemoryEntry(contentItem.creator_id, "visual_style", note, image.platform, image.id, "visual");
+  }
+
+  res.json(normalizeImage(db.prepare("SELECT * FROM image_assets WHERE id = ?").get(image.id)));
+});
+
+// ---------- Session diff (FR-15) ----------
+
+app.get("/api/content/:id/diff", (req, res) => {
+  const { format } = req.query;
+  const drafts = db
+    .prepare("SELECT * FROM drafts WHERE content_item_id = ? AND format = ? ORDER BY created_at ASC")
+    .all(req.params.id, format);
+  res.json(drafts.map(normalizeDraft));
+});
+
+// ---------- Memory graph (FR-17) ----------
+
+app.get("/api/memory-graph", (req, res) => {
+  const creator = getOrCreateCreator();
+  const entries = allMemoryEntries(creator.id);
+  const drafts = db
+    .prepare(
+      `SELECT drafts.* FROM drafts
+       JOIN content_items ON content_items.id = drafts.content_item_id
+       WHERE content_items.creator_id = ?`
+    )
+    .all(creator.id);
+  const images = db
+    .prepare(
+      `SELECT image_assets.* FROM image_assets
+       JOIN content_items ON content_items.id = image_assets.content_item_id
+       WHERE content_items.creator_id = ?`
+    )
+    .all(creator.id);
+
+  const nodes = [
+    ...entries.map((e) => ({
+      id: e.id,
+      type: "memory",
+      category: e.category,
+      modality: e.modality,
+      label: e.content.slice(0, 60),
+      format: e.format,
+      created_at: e.created_at,
+    })),
+    ...drafts.map((d) => ({
+      id: d.id,
+      type: "draft",
+      category: "draft",
+      modality: "text",
+      label: `${d.format} draft`,
+      format: d.format,
+      created_at: d.created_at,
+    })),
+    ...images.map((img) => ({
+      id: img.id,
+      type: "image",
+      category: "image",
+      modality: "visual",
+      label: `${img.platform} image`,
+      format: img.platform,
+      created_at: img.created_at,
+    })),
+  ];
+
+  const edges = [];
+  for (const d of drafts) {
+    const citations = JSON.parse(d.memory_citations || "[]");
+    for (const c of citations) {
+      edges.push({ from: c.id, to: d.id });
+    }
+  }
+  for (const img of images) {
+    const citations = JSON.parse(img.memory_citations || "[]");
+    for (const c of citations) {
+      edges.push({ from: c.id, to: img.id });
+    }
+  }
+
+  res.json({ nodes, edges });
+});
+
+const PORT = process.env.PORT || 3000;
+if (require.main === module) {
+  app.listen(PORT, () => console.log(`EchoMind server listening on http://localhost:${PORT}`));
+}
+
+module.exports = app;
