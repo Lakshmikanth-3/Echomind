@@ -1,32 +1,22 @@
 import React from "react"
 import type { Metadata } from 'next'
-import { Space_Grotesk, JetBrains_Mono } from 'next/font/google'
-
+import { ClientProviders } from "@/components/providers/client-providers"
+import '@rainbow-me/rainbowkit/styles.css'
 import './globals.css'
 
-const spaceGrotesk = Space_Grotesk({ 
-  subsets: ['latin'],
-  variable: '--font-sans'
-})
-const jetbrainsMono = JetBrains_Mono({ 
-  subsets: ['latin'],
-  variable: '--font-mono'
-})
-
 export const metadata: Metadata = {
-  title: 'DataFlow | Real-Time Data Infrastructure for Modern Teams',
-  description: 'Process 2.4M+ events per second with 99.99% uptime. DataFlow is the unified platform for building, deploying, and scaling real-time data pipelines. Trusted by engineering teams at fast-growing companies worldwide.',
-  generator: 'v0.app',
-  keywords: ['data infrastructure', 'real-time analytics', 'data pipelines', 'event streaming', 'data engineering'],
+  title: 'EchoMind | Persistent On-Chain Multimodal Brand Memory',
+  description: 'A fully on-chain, zero-mock-data persistent brand voice content agent. Build a living brand memory on Polygon PoS, backed by IPFS, and publish cross-platform content continuously.',
+  keywords: ['brand voice', 'on-chain AI', 'AI agent', 'Polygon PoS', 'decentralized content', 'IPFS attestations'],
   openGraph: {
-    title: 'DataFlow | Real-Time Data Infrastructure',
-    description: 'Process millions of events per second. Build data pipelines in minutes, not months.',
+    title: 'EchoMind | Persistent On-Chain Brand Memory',
+    description: 'Transform source content into a living multimodal brand voice with permanent provenance tracking.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'DataFlow | Real-Time Data Infrastructure',
-    description: 'Process millions of events per second. Build data pipelines in minutes, not months.',
+    title: 'EchoMind | Persistent On-Chain Brand Memory',
+    description: 'Zero-mock-data, fully on-chain brand voice and generative content pipeline.',
   },
 }
 
@@ -37,7 +27,11 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className={`${spaceGrotesk.variable} ${jetbrainsMono.variable} font-sans antialiased`}>{children}</body>
+      <body className="antialiased">
+        <ClientProviders>
+          {children}
+        </ClientProviders>
+      </body>
     </html>
   )
 }

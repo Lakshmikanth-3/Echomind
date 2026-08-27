@@ -1,85 +1,57 @@
-"use client"
+'use client';
 
 import { motion, useInView } from "framer-motion"
 import { useRef } from "react"
-import { Zap, Shield, LineChart, Layers, Globe, Lock } from "lucide-react"
+import { Brain, Image, Mic, Film, ShieldAlert, Award } from "lucide-react"
 
 const features = [
   {
-    icon: Zap,
-    title: "Real-time Processing",
-    description: "Process millions of events per second with sub-millisecond latency. Built for scale from day one.",
-    color: "teal",
-    stat: "< 10ms",
-    statLabel: "avg latency"
+    icon: Brain,
+    title: "Persistent Text Memory",
+    description: "Append-only memory logs store tone guidelines, preferred structures, and approved examples to enforce voice coherence.",
+    stat: "18",
+    statLabel: "memory categories"
   },
   {
-    icon: Shield,
-    title: "Enterprise Security",
-    description: "SOC 2 Type II certified with end-to-end encryption. Your data stays protected at every layer.",
-    color: "coral",
-    stat: "SOC 2",
-    statLabel: "certified"
+    icon: Image,
+    title: "Multimodal Visual Identity",
+    description: "Maintains brand consistency across image colors, typography, styles, and composition guidelines.",
+    stat: "100%",
+    statLabel: "style alignment"
   },
   {
-    icon: LineChart,
-    title: "Smart Analytics",
-    description: "ML-powered insights automatically surface patterns and anomalies in your data streams.",
-    color: "gold",
-    stat: "40%",
-    statLabel: "faster insights"
+    icon: Mic,
+    title: "Voice Consistency Score",
+    description: "Scores and matches voice speed, tone, selection, and language for brand audio assets.",
+    stat: "Real",
+    statLabel: "ElevenLabs voice mapping"
   },
   {
-    icon: Layers,
-    title: "Seamless Integrations",
-    description: "Connect to 200+ data sources with pre-built connectors. No complex ETL required.",
-    color: "teal",
-    stat: "200+",
-    statLabel: "integrations"
+    icon: Film,
+    title: "Autonomous Video Assembly",
+    description: "Orchestrates LLM scene breakdown, automated asset generation, TTS alignment, and ffmpeg compilation.",
+    stat: "Zero",
+    statLabel: "manual editing"
   },
   {
-    icon: Globe,
-    title: "Global Edge Network",
-    description: "Deploy to 40+ regions worldwide. Data processing happens closest to your users.",
-    color: "coral",
-    stat: "40+",
-    statLabel: "edge regions"
+    icon: ShieldAlert,
+    title: "On-Chain Attestations",
+    description: "Every asset generation is attested on-chain with IPFS hash verification, provider provenance, and cost tracking.",
+    stat: "Polygon",
+    statLabel: "Amoy testnet"
   },
   {
-    icon: Lock,
-    title: "Access Control",
-    description: "Fine-grained permissions with SSO, RBAC, and audit logging. Complete visibility and control.",
-    color: "gold",
-    stat: "99.99%",
-    statLabel: "uptime SLA"
+    icon: Award,
+    title: "Immutable Feedback Loop",
+    description: "Approving or rejecting generated assets writes feedback directly on-chain and triggers memory updates.",
+    stat: "Zero",
+    statLabel: "mock data"
   },
 ]
-
-const colorClasses = {
-  teal: {
-    bg: "bg-teal/10",
-    text: "text-teal",
-    border: "border-teal/20",
-    glow: "shadow-teal/5"
-  },
-  coral: {
-    bg: "bg-coral/10",
-    text: "text-coral",
-    border: "border-coral/20",
-    glow: "shadow-coral/5"
-  },
-  gold: {
-    bg: "bg-gold/10",
-    text: "text-gold",
-    border: "border-gold/20",
-    glow: "shadow-gold/5"
-  },
-}
 
 function FeatureCard({ feature, index }: { feature: typeof features[0]; index: number }) {
   const ref = useRef(null)
   const isInView = useInView(ref, { once: true, margin: "-100px" })
-  const colors = colorClasses[feature.color as keyof typeof colorClasses]
 
   return (
     <motion.div
@@ -87,25 +59,22 @@ function FeatureCard({ feature, index }: { feature: typeof features[0]; index: n
       initial={{ opacity: 0, y: 40 }}
       animate={isInView ? { opacity: 1, y: 0 } : { opacity: 0, y: 40 }}
       transition={{ duration: 0.6, delay: index * 0.1 }}
-      className={`group relative p-6 rounded-2xl bg-card border border-border hover:border-${feature.color}/30 transition-all duration-300 hover:shadow-xl ${colors.glow}`}
+      className="group relative p-8 rounded-2xl bg-[#F0FFF4]/40 border border-[#90EE90]/20 hover:border-[#00FF7F]/40 transition-all duration-300 hover:shadow-xl shadow-sm bg-white"
     >
       {/* Icon */}
-      <div className={`w-12 h-12 rounded-xl ${colors.bg} ${colors.text} flex items-center justify-center mb-4 transition-transform duration-300 group-hover:scale-110`}>
+      <div className="w-12 h-12 rounded-xl bg-[#F0FFF4] text-[#2E8B57] flex items-center justify-center mb-6 transition-transform duration-300 group-hover:scale-110">
         <feature.icon className="w-6 h-6" />
       </div>
 
       {/* Content */}
-      <h3 className="text-xl font-semibold text-foreground mb-2">{feature.title}</h3>
-      <p className="text-muted-foreground leading-relaxed mb-4">{feature.description}</p>
+      <h3 className="display-text text-2xl font-normal text-em-charcoal mb-3 italic">{feature.title}</h3>
+      <p className="text-[#2E8B57] leading-relaxed mb-6 text-sm">{feature.description}</p>
 
       {/* Stat */}
-      <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full ${colors.bg} ${colors.border} border`}>
-        <span className={`text-sm font-bold ${colors.text}`}>{feature.stat}</span>
-        <span className="text-xs text-muted-foreground">{feature.statLabel}</span>
+      <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#90EE90]/10 border border-[#90EE90]/20">
+        <span className="text-xs font-bold text-[#2E8B57]">{feature.stat}</span>
+        <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">{feature.statLabel}</span>
       </div>
-
-      {/* Hover glow effect */}
-      <div className={`absolute inset-0 rounded-2xl ${colors.bg} opacity-0 group-hover:opacity-50 transition-opacity duration-300 -z-10 blur-xl`} />
     </motion.div>
   )
 }
@@ -115,10 +84,7 @@ export function FeatureSection() {
   const isInView = useInView(sectionRef, { once: true, margin: "-100px" })
 
   return (
-    <section className="relative py-24 lg:py-32 overflow-hidden">
-      {/* Angled divider top */}
-      <div className="absolute top-0 left-0 right-0 h-24 bg-background transform -skew-y-2 origin-top-left -translate-y-12" />
-
+    <section className="relative py-24 bg-white overflow-hidden">
       <div className="container mx-auto px-6 lg:px-12 relative z-10">
         {/* Section header */}
         <motion.div
@@ -126,31 +92,26 @@ export function FeatureSection() {
           initial={{ opacity: 0, y: 30 }}
           animate={isInView ? { opacity: 1, y: 0 } : { opacity: 0, y: 30 }}
           transition={{ duration: 0.6 }}
-          className="text-center max-w-3xl mx-auto mb-16"
+          className="text-center max-w-3xl mx-auto mb-20"
         >
-          <span className="inline-block px-4 py-1.5 rounded-full bg-muted text-muted-foreground text-sm font-medium mb-4">
-            Features
+          <span className="inline-block px-4 py-1.5 rounded-full bg-[#F0FFF4] text-[#2E8B57] text-xs font-semibold uppercase tracking-widest mb-4">
+            Agent capabilities
           </span>
-          <h2 className="text-3xl md:text-4xl lg:text-5xl font-bold text-foreground mb-6 text-balance">
-            Everything you need to{" "}
-            <span className="text-teal">ship faster</span>
+          <h2 className="display-text text-4xl md:text-6xl font-normal text-em-charcoal mb-6 italic">
+            Zero Mocks. Real APIs. Fully On-Chain.
           </h2>
-          <p className="text-lg text-muted-foreground leading-relaxed">
-            From real-time processing to enterprise security, we have got you covered 
-            with a complete data infrastructure platform.
+          <p className="text-lg text-muted-foreground max-w-xl mx-auto font-medium">
+            Every memory entry, campaign asset, feedback action, and creator identity lives permanently on Polygon PoS and decentralized storage.
           </p>
         </motion.div>
 
         {/* Features grid */}
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
           {features.map((feature, index) => (
             <FeatureCard key={feature.title} feature={feature} index={index} />
           ))}
         </div>
       </div>
-
-      {/* Angled divider bottom */}
-      <div className="absolute bottom-0 left-0 right-0 h-24 bg-background transform skew-y-2 origin-bottom-right translate-y-12" />
     </section>
   )
 }

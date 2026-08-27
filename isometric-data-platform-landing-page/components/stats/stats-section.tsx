@@ -1,13 +1,13 @@
-"use client"
+'use client';
 
 import { motion, useInView } from "framer-motion"
 import { useRef, useEffect, useState } from "react"
 
 const stats = [
-  { value: 2.4, suffix: "M+", label: "Events processed daily", color: "teal" },
-  { value: 99.99, suffix: "%", label: "Uptime guarantee", color: "coral" },
-  { value: 150, suffix: "+", label: "Enterprise customers", color: "gold" },
-  { value: 40, suffix: "+", label: "Global edge regions", color: "teal" },
+  { value: 50, suffix: "+", label: "On-Chain Tests Passed", color: "sage" },
+  { value: 18, suffix: "", label: "Memory Categories Logged", color: "light-green" },
+  { value: 0, suffix: "", label: "Zero Mock Data", color: "neon-green" },
+  { value: 100, suffix: "%", label: "Provenance Attested", color: "sage" },
 ]
 
 function AnimatedCounter({ 
@@ -42,9 +42,7 @@ function AnimatedCounter({
     return () => clearInterval(timer)
   }, [isInView, value])
 
-  const displayValue = value >= 100 
-    ? Math.round(count) 
-    : count.toFixed(value % 1 !== 0 ? 2 : 0)
+  const displayValue = Math.round(count)
 
   return (
     <span>
@@ -58,16 +56,7 @@ export function StatsSection() {
   const isInView = useInView(ref, { once: true, margin: "-100px" })
 
   return (
-    <section ref={ref} className="py-20 bg-foreground relative overflow-hidden">
-      {/* Background pattern */}
-      <div 
-        className="absolute inset-0 opacity-5"
-        style={{
-          backgroundImage: `radial-gradient(circle at 1px 1px, white 1px, transparent 0)`,
-          backgroundSize: '40px 40px',
-        }}
-      />
-
+    <section ref={ref} className="py-16 bg-[#F0FFF4]/40 border-y border-[#90EE90]/20 relative overflow-hidden">
       <div className="container mx-auto px-6 lg:px-12 relative z-10">
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-8 lg:gap-12">
           {stats.map((stat, index) => (
@@ -79,11 +68,7 @@ export function StatsSection() {
               className="text-center"
             >
               <div 
-                className={`text-4xl md:text-5xl lg:text-6xl font-bold mb-2 ${
-                  stat.color === "teal" ? "text-teal" : 
-                  stat.color === "coral" ? "text-coral" : 
-                  "text-gold"
-                }`}
+                className="text-4xl md:text-5xl lg:text-6xl font-bold mb-2 text-em-dark-green display-text italic"
               >
                 <AnimatedCounter 
                   value={stat.value} 
@@ -91,7 +76,7 @@ export function StatsSection() {
                   isInView={isInView} 
                 />
               </div>
-              <div className="text-background/70 text-sm md:text-base">
+              <div className="text-em-charcoal font-medium text-xs md:text-sm uppercase tracking-wider">
                 {stat.label}
               </div>
             </motion.div>
