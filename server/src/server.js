@@ -261,6 +261,18 @@ app.post("/api/content/:id/generate", async (req, res) => {
       );
 
       results.push(db.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId));
+
+      try {
+        const { addJob } = require("./worker");
+        await addJob("TEXT_GENERATION", {
+          contentId: contentItem.id,
+          format,
+          prompt,
+          creatorAddress: req.body.creatorAddress || null
+        });
+      } catch (queueErr) {
+        console.error("[server] failed to enqueue text generation job:", queueErr.message);
+      }
     } catch (err) {
       results.push({ format, error: err.message });
     }
@@ -561,6 +573,64 @@ app.get("/api/memory-graph", (req, res) => {
   }
 
   res.json({ nodes, edges });
+});
+
+// ── SIWE Authentication ───────────────────────────────────────────────────────
+const { generateNonce, verifySiwe } = require('./auth');
+const { addJob, getJob } = require('./worker');
+const chain = require('./chain');
+
+app.get('/api/auth/nonce', (req, res) => {
+  const address = req.query.address;
+  if (!address) return res.status(400).json({ error: 'address required' });
+  const nonce = generateNonce(address);
+  res.json({ nonce });
+});
+
+app.post('/api/auth/verify', async (req, res) => {
+  try {
+    const { message, signature } = req.body;
+    const result = await verifySiwe(message, signature);
+    res.json(result);
+  } catch (err) {
+    res.status(401).json({ error: err.message });
+  }
+});
+
+// ── Job Queue ─────────────────────────────────────────────────────────────────
+app.post('/api/jobs', async (req, res) => {
+  try {
+    const { type, data } = req.body;
+    if (!type || !data) return res.status(400).json({ error: 'type and data required' });
+    const jobId = await addJob(type, data);
+    res.json({ jobId, status: 'queued' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/jobs/:id', (req, res) => {
+  const job = getJob(req.params.id);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+  res.json(job);
+});
+
+// ── On-Chain Endpoints ────────────────────────────────────────────────────────
+app.get('/api/chain/status', (req, res) => {
+  res.json({
+    deployed: chain.isDeployed(),
+    contracts: chain.isDeployed() ? chain.deployments.contracts : null,
+    network: 'polygon-amoy'
+  });
+});
+
+app.get('/api/chain/creator/:address', async (req, res) => {
+  try {
+    const result = await chain.getCreator(req.params.address);
+    res.json(result);
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
 });
 
 const PORT = process.env.PORT || 3000;
