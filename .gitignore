@@ -7,3 +7,8 @@ server/echomind.db-shm
 server/media/
 server/*.log
 .claude/settings.local.json
+contracts/artifacts/
+contracts/cache/
+.next/
+subgraph/*/build/
+subgraph/*/generated/
