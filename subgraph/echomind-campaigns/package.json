@@ -1,0 +1,16 @@
+{
+  "name": "echomind-campaigns",
+  "version": "0.0.1",
+  "scripts": {
+    "codegen": "graph codegen",
+    "build": "graph build",
+    "deploy": "graph deploy --node https://api.studio.thegraph.com/deploy/ echomind-campaigns",
+    "create-local": "graph create --node http://localhost:8020/ echomind-campaigns",
+    "remove-local": "graph remove --node http://localhost:8020/ echomind-campaigns",
+    "deploy-local": "graph deploy --node http://localhost:8020/ --ipfs http://localhost:5001 echomind-campaigns"
+  },
+  "dependencies": {
+    "@graphprotocol/graph-cli": "^0.91.0",
+    "@graphprotocol/graph-ts": "^0.35.1"
+  }
+}

@@ -1,0 +1,30 @@
+specVersion: 0.0.5
+schema:
+  file: ./schema.graphql
+dataSources:
+  - kind: ethereum/contract
+    name: CampaignManager
+    network: matic-amoy
+    source:
+      # TODO: Replace with deployed contract address after running scripts/deploy.js
+      address: "0x0000000000000000000000000000000000000000"
+      abi: CampaignManager
+      startBlock: 0
+    mapping:
+      kind: ethereum/events
+      apiVersion: 0.0.7
+      language: wasm/assemblyscript
+      entities:
+        - Campaign
+        - CampaignAsset
+      abis:
+        - name: CampaignManager
+          file: ./abis/CampaignManager.json
+      eventHandlers:
+        - event: CampaignCreated(indexed uint256,indexed address,uint256,uint256)
+          handler: handleCampaignCreated
+        - event: AssetStatusUpdated(indexed uint256,indexed uint256,string,string,string,uint256,bytes32,uint256)
+          handler: handleAssetStatusUpdated
+        - event: CampaignCompleted(indexed uint256,uint256)
+          handler: handleCampaignCompleted
+      file: ./src/mapping.ts

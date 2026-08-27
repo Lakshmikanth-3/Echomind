@@ -1,0 +1,11 @@
+type Feedback @entity {
+  id: ID!
+  creator: Bytes!
+  assetId: BigInt!
+  assetType: String!
+  feedbackType: String! # "approve" | "reject" | "edit"
+  note: String
+  resultingMemoryEntryId: BigInt
+  createdAt: BigInt!
+  transactionHash: Bytes!
+}

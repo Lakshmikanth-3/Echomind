@@ -1,0 +1,24 @@
+type Creator @entity {
+  id: Bytes! # wallet address
+  handle: String!
+  platforms: [String!]!
+  memoryVersion: BigInt!
+  entryCount: BigInt!
+  createdAt: BigInt!
+  updatedAt: BigInt!
+}
+
+type MemoryEntry @entity {
+  id: ID! # "{creator.hex}-{version}"
+  creator: Creator!
+  version: BigInt!
+  modality: String! # "TEXT" | "VISUAL" | "VIDEO" | "VOICE"
+  category: String!
+  format: String
+  content: String!
+  sourceAssetId: BigInt
+  sourceAssetType: String
+  createdAt: BigInt!
+  blockNumber: BigInt!
+  transactionHash: Bytes!
+}

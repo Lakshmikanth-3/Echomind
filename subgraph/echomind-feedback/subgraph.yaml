@@ -1,0 +1,25 @@
+specVersion: 0.0.5
+schema:
+  file: ./schema.graphql
+dataSources:
+  - kind: ethereum/contract
+    name: FeedbackRegistry
+    network: matic-amoy
+    source:
+      # TODO: Replace with deployed contract address after running scripts/deploy.js
+      address: "0x0000000000000000000000000000000000000000"
+      abi: FeedbackRegistry
+      startBlock: 0
+    mapping:
+      kind: ethereum/events
+      apiVersion: 0.0.7
+      language: wasm/assemblyscript
+      entities:
+        - Feedback
+      abis:
+        - name: FeedbackRegistry
+          file: ./abis/FeedbackRegistry.json
+      eventHandlers:
+        - event: FeedbackSubmitted(indexed address,indexed uint256,string,string,string,uint256,uint256)
+          handler: handleFeedbackSubmitted
+      file: ./src/mapping.ts

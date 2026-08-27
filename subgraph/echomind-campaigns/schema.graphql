@@ -1,0 +1,21 @@
+type Campaign @entity {
+  id: ID!
+  creator: Bytes!
+  contentItemId: BigInt!
+  status: String! # "OPEN" | "COMPLETE"
+  lastTouchedAt: BigInt!
+  createdAt: BigInt!
+  assets: [CampaignAsset!]! @derivedFrom(field: "campaign")
+}
+
+type CampaignAsset @entity {
+  id: ID! # "{campaignId}-{assetIndex}"
+  campaign: Campaign!
+  assetIndex: BigInt!
+  platform: String!
+  outputType: String!
+  status: String!
+  assetId: BigInt
+  assetHash: Bytes
+  updatedAt: BigInt!
+}

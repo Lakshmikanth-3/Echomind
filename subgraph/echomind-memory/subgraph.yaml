@@ -1,0 +1,46 @@
+specVersion: 0.0.5
+schema:
+  file: ./schema.graphql
+dataSources:
+  - kind: ethereum/contract
+    name: EchoMindRegistry
+    network: matic-amoy
+    source:
+      # TODO: Replace with deployed contract address after running scripts/deploy.js
+      address: "0x0000000000000000000000000000000000000000"
+      abi: EchoMindRegistry
+      startBlock: 0
+    mapping:
+      kind: ethereum/events
+      apiVersion: 0.0.7
+      language: wasm/assemblyscript
+      entities:
+        - Creator
+      abis:
+        - name: EchoMindRegistry
+          file: ./abis/EchoMindRegistry.json
+      eventHandlers:
+        - event: CreatorRegistered(indexed address,string,uint256)
+          handler: handleCreatorRegistered
+      file: ./src/mapping.ts
+  - kind: ethereum/contract
+    name: MemoryEntryLog
+    network: matic-amoy
+    source:
+      # TODO: Replace with deployed contract address after running scripts/deploy.js
+      address: "0x0000000000000000000000000000000000000000"
+      abi: MemoryEntryLog
+      startBlock: 0
+    mapping:
+      kind: ethereum/events
+      apiVersion: 0.0.7
+      language: wasm/assemblyscript
+      entities:
+        - MemoryEntry
+      abis:
+        - name: MemoryEntryLog
+          file: ./abis/MemoryEntryLog.json
+      eventHandlers:
+        - event: "MemoryAppended(indexed address,indexed uint256,indexed uint8,uint8,string,uint256)"
+          handler: handleMemoryAppended
+      file: ./src/mapping.ts
