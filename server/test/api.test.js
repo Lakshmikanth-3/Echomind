@@ -20,6 +20,7 @@ const db = require("../src/db");
 
 const GENERATE_TIMEOUT = 100_000; // real Minds generation calls take ~30-40s
 const SCORE_TIMEOUT = 60_000;
+const MEDIA_TIMEOUT = 30_000; // real Pollinations.ai / Edge TTS calls, typically a few seconds
 
 let server;
 let baseUrl;
@@ -246,11 +247,147 @@ test("EchoMind backend, full flow against the real Minds API", async (t) => {
     }
   );
 
-  await t.test("GET /api/memory-graph exposes nodes for memory entries and drafts, with citation edges", async () => {
+  let imageId;
+  let audioId;
+
+  await t.test("POST /api/content/:id/images 404s for an unknown content id", async () => {
+    const { status, body } = await api("/api/content/does-not-exist/images", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    assert.equal(status, 404);
+    assert.ok(body.error);
+  });
+
+  await t.test(
+    "POST /api/content/:id/images generates a real image via Pollinations.ai (session 1)",
+    { timeout: MEDIA_TIMEOUT },
+    async () => {
+      const { status, body } = await api(`/api/content/${contentId}/images`, {
+        method: "POST",
+        body: JSON.stringify({ platforms: ["instagram"] }),
+      });
+      assert.equal(status, 200);
+      assert.equal(body.images.length, 1);
+      const image = body.images[0];
+      assert.equal(image.error, undefined, "image generation should not error");
+      assert.equal(image.platform, "instagram");
+      assert.ok(image.image_url.startsWith("/media/images/"), "should reference a real written file");
+      assert.equal(image.status, "pending");
+      assert.equal(image.confidence_flag, true, "no approved visual examples yet -> should be flagged low-confidence");
+      assert.ok(Array.isArray(image.memory_citations));
+      imageId = image.id;
+    }
+  );
+
+  await t.test("GET /api/content/:id/images returns the generated image", async () => {
+    const { status, body } = await api(`/api/content/${contentId}/images`);
+    assert.equal(status, 200);
+    assert.ok(body.some((i) => i.id === imageId));
+  });
+
+  await t.test("POST /api/images/:id/feedback rejects an invalid status", async () => {
+    const { status, body } = await api(`/api/images/${imageId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify({ status: "not-a-real-status" }),
+    });
+    assert.equal(status, 400);
+    assert.ok(body.error);
+  });
+
+  await t.test("POST /api/images/:id/feedback approves the image, writes visual memory", async () => {
+    const { status, body } = await api(`/api/images/${imageId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify({ status: "approved" }),
+    });
+    assert.equal(status, 200);
+    assert.equal(body.status, "approved");
+
+    const memoryRow = db
+      .prepare("SELECT * FROM memory_entries WHERE source_draft_id = ? AND category = 'approved_example' AND modality = 'visual'")
+      .get(imageId);
+    assert.ok(memoryRow, "approving an image should write a real approved_example visual memory entry");
+  });
+
+  await t.test(
+    "POST /api/content/:id/images again cites session 1's approved visual memory",
+    { timeout: 60_000 },
+    async () => {
+      const { status, body } = await api(`/api/content/${contentId}/images`, {
+        method: "POST",
+        body: JSON.stringify({ platforms: ["instagram"] }),
+      });
+      assert.equal(status, 200);
+      const image = body.images[0];
+      assert.ok(
+        image.memory_citations.some((c) => c.category === "approved_example"),
+        "second-session image generation should cite the visual memory approved in session 1"
+      );
+    }
+  );
+
+  await t.test("POST /api/content/:id/voice 404s for an unknown content id", async () => {
+    const { status, body } = await api("/api/content/does-not-exist/voice", {
+      method: "POST",
+      body: JSON.stringify({ text: "hello" }),
+    });
+    assert.equal(status, 404);
+    assert.ok(body.error);
+  });
+
+  await t.test(
+    "POST /api/content/:id/voice generates real narration audio via Edge TTS",
+    { timeout: MEDIA_TIMEOUT },
+    async () => {
+      const { status, body } = await api(`/api/content/${contentId}/voice`, {
+        method: "POST",
+        body: JSON.stringify({ text: "This is a short test narration to verify text to speech works end to end." }),
+      });
+      assert.equal(status, 200);
+      assert.ok(body.audio_url.startsWith("/media/audio/"), "should reference a real written audio file");
+      assert.equal(body.provider, "edge-tts");
+      assert.ok(body.duration_ms > 0);
+      assert.equal(body.confidence_flag, true, "no approved voice examples yet -> should be flagged low-confidence");
+      audioId = body.id;
+    }
+  );
+
+  await t.test("GET /api/content/:id/voice returns the generated audio", async () => {
+    const { status, body } = await api(`/api/content/${contentId}/voice`);
+    assert.equal(status, 200);
+    assert.ok(body.some((a) => a.id === audioId));
+  });
+
+  await t.test("POST /api/voice/:id/feedback rejects an invalid status", async () => {
+    const { status, body } = await api(`/api/voice/${audioId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify({ status: "not-a-real-status" }),
+    });
+    assert.equal(status, 400);
+    assert.ok(body.error);
+  });
+
+  await t.test("POST /api/voice/:id/feedback approves the audio, writes voice memory", async () => {
+    const { status, body } = await api(`/api/voice/${audioId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify({ status: "approved" }),
+    });
+    assert.equal(status, 200);
+    assert.equal(body.status, "approved");
+
+    const memoryRow = db
+      .prepare("SELECT * FROM memory_entries WHERE source_draft_id = ? AND category = 'approved_example' AND modality = 'voice'")
+      .get(audioId);
+    assert.ok(memoryRow, "approving an audio asset should write a real approved_example voice memory entry");
+  });
+
+  await t.test("GET /api/memory-graph exposes nodes for memory entries, drafts, images, and audio, with citation edges", async () => {
     const { status, body } = await api("/api/memory-graph");
     assert.equal(status, 200);
     assert.ok(body.nodes.some((n) => n.type === "memory" && n.category === "approved_example"));
     assert.ok(body.nodes.some((n) => n.type === "draft"));
+    assert.ok(body.nodes.some((n) => n.type === "image"), "memory graph should include image nodes");
+    assert.ok(body.nodes.some((n) => n.type === "audio"), "memory graph should include audio nodes");
     assert.ok(body.edges.length > 0, "session-2 draft should have at least one citation edge to session-1 memory");
   });
 });

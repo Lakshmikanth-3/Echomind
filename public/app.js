@@ -33,6 +33,12 @@ $("#editCreatorBtn").addEventListener("click", async () => {
 
 // ---------- Nudge banner (autonomous follow-up, login-triggered) ----------
 
+function fmtHoursOpen(hours) {
+  if (hours < 1) return "less than an hour";
+  if (hours < 48) return `${Math.round(hours)} hour${Math.round(hours) === 1 ? "" : "s"}`;
+  return `${Math.round(hours / 24)} day${Math.round(hours / 24) === 1 ? "" : "s"}`;
+}
+
 async function loadNudges() {
   const open = await api("/api/campaigns/open");
   const banner = $("#nudgeBanner");
@@ -41,8 +47,15 @@ async function loadNudges() {
     return;
   }
   const total = open.reduce((sum, c) => sum + c.outstanding_formats.length, 0);
-  banner.innerHTML = `You have <strong>${total}</strong> unreviewed draft${total === 1 ? "" : "s"} across ${open.length} open campaign${open.length === 1 ? "" : "s"}. ` +
-    open.map((c) => `<a href="#" data-id="${c.content_item_id}" class="resume-link">Resume: "${escapeHtml(c.content_preview)}…" (${c.outstanding_formats.map(fmtLabel).join(", ")})</a>`).join(" · ");
+  const staleCount = open.filter((c) => c.stale).length;
+  const headline = staleCount
+    ? `<strong>${staleCount}</strong> campaign${staleCount === 1 ? " has" : "s have"} been waiting for review for over 4 hours. `
+    : `You have <strong>${total}</strong> unreviewed draft${total === 1 ? "" : "s"} across ${open.length} open campaign${open.length === 1 ? "" : "s"}. `;
+  banner.innerHTML = headline +
+    open.map((c) => {
+      const waited = c.stale ? ` — waiting ${fmtHoursOpen(c.hours_open)}` : "";
+      return `<a href="#" data-id="${c.content_item_id}" class="resume-link">Resume: "${escapeHtml(c.content_preview)}…" (${c.outstanding_formats.map(fmtLabel).join(", ")}${waited})</a>`;
+    }).join(" · ");
   banner.classList.remove("hidden");
   banner.querySelectorAll(".resume-link").forEach((a) =>
     a.addEventListener("click", (e) => {
@@ -109,7 +122,11 @@ async function loadContentList() {
 function selectContent(id) {
   state.selectedContentId = id;
   document.querySelectorAll(".content-item").forEach((el) => el.classList.toggle("active", el.dataset.id === id));
+  $("#generateImagesBtn").disabled = false;
+  $("#generateVoiceBtn").disabled = false;
   renderDrafts(id);
+  renderImages(id);
+  renderVoice(id);
 }
 
 // ---------- Drafts ----------
@@ -212,6 +229,166 @@ async function toggleDiff(draft) {
     <div class="col-diff"><h4>Session 1 — ${new Date(first.created_at).toLocaleString()}</h4>${escapeHtml(first.text)}</div>
     <div class="col-diff"><h4>Session ${versions.length} — ${new Date(last.created_at).toLocaleString()}</h4>${escapeHtml(last.text)}</div>
   </div>`;
+}
+
+// ---------- Images ----------
+
+$("#generateImagesBtn").addEventListener("click", async () => {
+  const contentId = state.selectedContentId;
+  if (!contentId) return;
+  const platforms = [...document.querySelectorAll("#imagePlatforms input:checked")].map((i) => i.value);
+  if (!platforms.length) return alert("Pick at least one platform.");
+
+  const btn = $("#generateImagesBtn");
+  btn.disabled = true;
+  const statusLine = $("#imagesStatus");
+  statusLine.textContent = `Generating ${platforms.length} image(s) — this calls a real image generation API...`;
+
+  try {
+    const { images } = await api(`/api/content/${contentId}/images`, { method: "POST", body: JSON.stringify({ platforms }) });
+    const failed = images.filter((i) => i.error);
+    statusLine.textContent = failed.length
+      ? `Generated ${images.length - failed.length}/${images.length}. Errors: ${failed.map((f) => f.error).join("; ")}`
+      : `Generated ${images.length} image(s).`;
+    renderImages(contentId);
+    loadMemoryGraph();
+  } catch (err) {
+    statusLine.textContent = `Error: ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+async function renderImages(contentId) {
+  if (!contentId) return;
+  const images = await api(`/api/content/${contentId}/images`);
+  const container = $("#imagesGrid");
+  if (!images.length) {
+    container.innerHTML = `<div class="empty-state">No images yet for this content item.</div>`;
+    return;
+  }
+  container.innerHTML = images.map((img) => imageCardHtml(img)).join("");
+  images.forEach((img) => {
+    const card = container.querySelector(`[data-image-id="${img.id}"]`);
+    card.querySelector(".approve-btn")?.addEventListener("click", () => sendAssetFeedback("images", img.id, "approved", null, () => renderImages(contentId)));
+    card.querySelector(".reject-btn")?.addEventListener("click", () => {
+      const note = card.querySelector(".note-input").value.trim();
+      sendAssetFeedback("images", img.id, "rejected", note, () => renderImages(contentId));
+    });
+    card.querySelector(".edit-btn")?.addEventListener("click", () => {
+      const note = card.querySelector(".note-input").value.trim();
+      if (!note) return alert("Add a note describing the edit (e.g. 'too busy, use flat colors').");
+      sendAssetFeedback("images", img.id, "edited", note, () => renderImages(contentId));
+    });
+  });
+}
+
+function imageCardHtml(img) {
+  if (img.error) return `<div class="asset-card"><em>Failed: ${escapeHtml(img.error)}</em></div>`;
+  const citationsHtml = img.memory_citations.length
+    ? `<div class="citations"><strong>Memory used to generate this image:</strong>${img.memory_citations
+        .map((c) => `<div class="cite-item"><span class="cat">${c.category.replace(/_/g, " ")}:</span> ${escapeHtml(c.content.slice(0, 90))}</div>`)
+        .join("")}</div>`
+    : `<div class="citations"><em>No prior visual memory existed yet — this is a first draft.</em></div>`;
+  const confidenceHtml = img.confidence_flag ? `<div class="confidence-flag">⚠ ${escapeHtml(img.confidence_reason)}</div>` : "";
+
+  return `<div class="asset-card" data-image-id="${img.id}">
+    <div class="asset-head">
+      <span class="format-badge">${fmtLabel(img.platform)}</span>
+      <span class="status-badge ${img.status}">${img.status}</span>
+    </div>
+    <div class="asset-meta">${img.aspect_ratio} · ${escapeHtml(img.provider)} · $${(img.cost_usd || 0).toFixed(3)}</div>
+    <img src="${img.image_url}" alt="${escapeHtml(img.platform)} generated image" />
+    ${confidenceHtml}
+    ${citationsHtml}
+    <input class="note-input" placeholder="Optional note (e.g. 'too busy', 'love this style')" />
+    <div class="draft-actions">
+      <button class="secondary approve-btn">Approve</button>
+      <button class="secondary reject-btn">Reject</button>
+      <button class="secondary edit-btn">Edit-with-note</button>
+    </div>
+  </div>`;
+}
+
+// ---------- Voice ----------
+
+$("#generateVoiceBtn").addEventListener("click", async () => {
+  const contentId = state.selectedContentId;
+  if (!contentId) return;
+  const btn = $("#generateVoiceBtn");
+  btn.disabled = true;
+  const statusLine = $("#voiceStatus");
+  statusLine.textContent = "Generating voiceover — this calls a real text-to-speech API...";
+
+  try {
+    await api(`/api/content/${contentId}/voice`, { method: "POST", body: JSON.stringify({}) });
+    statusLine.textContent = "Voiceover generated.";
+    renderVoice(contentId);
+    loadMemoryGraph();
+  } catch (err) {
+    statusLine.textContent = `Error: ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+async function renderVoice(contentId) {
+  if (!contentId) return;
+  const audio = await api(`/api/content/${contentId}/voice`);
+  const container = $("#voiceList");
+  if (!audio.length) {
+    container.innerHTML = `<div class="empty-state">No voiceovers yet for this content item.</div>`;
+    return;
+  }
+  container.innerHTML = audio.map((a) => audioCardHtml(a)).join("");
+  audio.forEach((a) => {
+    const card = container.querySelector(`[data-audio-id="${a.id}"]`);
+    card.querySelector(".approve-btn")?.addEventListener("click", () => sendAssetFeedback("voice", a.id, "approved", null, () => renderVoice(contentId)));
+    card.querySelector(".reject-btn")?.addEventListener("click", () => {
+      const note = card.querySelector(".note-input").value.trim();
+      sendAssetFeedback("voice", a.id, "rejected", note, () => renderVoice(contentId));
+    });
+    card.querySelector(".edit-btn")?.addEventListener("click", () => {
+      const note = card.querySelector(".note-input").value.trim();
+      if (!note) return alert("Add a note describing the edit (e.g. 'speak slower').");
+      sendAssetFeedback("voice", a.id, "edited", note, () => renderVoice(contentId));
+    });
+  });
+}
+
+function audioCardHtml(a) {
+  const citationsHtml = a.memory_citations.length
+    ? `<div class="citations"><strong>Memory used to generate this voiceover:</strong>${a.memory_citations
+        .map((c) => `<div class="cite-item"><span class="cat">${c.category.replace(/_/g, " ")}:</span> ${escapeHtml(c.content.slice(0, 90))}</div>`)
+        .join("")}</div>`
+    : `<div class="citations"><em>No prior voice memory existed yet — this is a first draft.</em></div>`;
+  const confidenceHtml = a.confidence_flag ? `<div class="confidence-flag">⚠ ${escapeHtml(a.confidence_reason)}</div>` : "";
+
+  return `<div class="asset-card" data-audio-id="${a.id}">
+    <div class="asset-head">
+      <span class="format-badge">voiceover</span>
+      <span class="status-badge ${a.status}">${a.status}</span>
+    </div>
+    <div class="asset-meta">voice: ${escapeHtml(a.voice_id)} · ${escapeHtml(a.provider)} · ~${Math.round((a.duration_ms || 0) / 1000)}s (estimated)</div>
+    <audio controls src="${a.audio_url}"></audio>
+    ${confidenceHtml}
+    ${citationsHtml}
+    <input class="note-input" placeholder="Optional note (e.g. 'speak slower', 'great pacing')" />
+    <div class="draft-actions">
+      <button class="secondary approve-btn">Approve</button>
+      <button class="secondary reject-btn">Reject</button>
+      <button class="secondary edit-btn">Edit-with-note</button>
+    </div>
+  </div>`;
+}
+
+// ---------- Shared feedback helper (images/voice) ----------
+
+async function sendAssetFeedback(kind, id, status, note, onDone) {
+  await api(`/api/${kind}/${id}/feedback`, { method: "POST", body: JSON.stringify({ status, note }) });
+  onDone();
+  loadMemoryGraph();
+  loadNudges();
 }
 
 // ---------- Memory graph ----------

@@ -1,48 +1,47 @@
-const API_KEY = process.env.OPENROUTER_API_KEY;
-const IMAGE_MODEL = process.env.OPENROUTER_IMAGE_MODEL || "bytedance-seed/seedream-5-0-lite";
+// Free, no-API-key image generation via Pollinations.ai. Chosen after the
+// OpenRouter account (bytedance-seed/seedream-5-0-lite, $0.035/image) hit a
+// real 402 Insufficient credits with no budget available to fund it. Returns
+// real generated image bytes from a real HTTP call — same as the OpenRouter
+// path it replaces, just against a provider with no cost/key requirement.
+const BASE_URL = "https://image.pollinations.ai/prompt";
+const MODEL = process.env.POLLINATIONS_MODEL || "flux";
 
-if (!API_KEY) {
-  throw new Error("OPENROUTER_API_KEY must be set in .env");
-}
+// Pollinations takes the prompt in the URL path, so unlike a JSON request
+// body, prompt length is constrained by max URL length — keep it well under
+// typical server/proxy limits (~2000 chars).
+const MAX_PROMPT_CHARS = 800;
 
-/**
- * Real image generation via OpenRouter's Images API. Returns the actual
- * generated image bytes plus the real per-call cost reported by the
- * provider (no estimation/guessing) so callers can persist real cost data.
- */
-async function generateImage(prompt, { aspectRatio = "1:1", resolution = "2K" } = {}) {
-  const res = await fetch("https://openrouter.ai/api/v1/images", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: IMAGE_MODEL,
-      prompt,
-      aspect_ratio: aspectRatio,
-      resolution,
-      n: 1,
-    }),
-  });
+const ASPECT_RATIO_DIMENSIONS = {
+  "16:9": [1024, 576],
+  "9:16": [576, 1024],
+  "1:1": [1024, 1024],
+  "4:5": [896, 1120],
+};
 
+async function generateImage(prompt, { aspectRatio = "1:1" } = {}) {
+  const [width, height] = ASPECT_RATIO_DIMENSIONS[aspectRatio] || ASPECT_RATIO_DIMENSIONS["1:1"];
+  const truncatedPrompt = prompt.length > MAX_PROMPT_CHARS ? prompt.slice(0, MAX_PROMPT_CHARS) : prompt;
+  const seed = Math.floor(Math.random() * 1_000_000_000);
+  const url = `${BASE_URL}/${encodeURIComponent(truncatedPrompt)}?width=${width}&height=${height}&model=${MODEL}&seed=${seed}&nologo=true`;
+
+  const res = await fetch(url);
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`OpenRouter images API -> ${res.status}: ${body}`);
+    throw new Error(`Pollinations image API -> ${res.status}: ${body.slice(0, 300)}`);
   }
 
-  const json = await res.json();
-  const item = json.data && json.data[0];
-  if (!item || !item.b64_json) {
-    throw new Error("OpenRouter images API returned no image data");
+  const arrayBuffer = await res.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
+  if (!buffer.length) {
+    throw new Error("Pollinations image API returned no image data");
   }
 
   return {
-    buffer: Buffer.from(item.b64_json, "base64"),
-    mediaType: item.media_type || "image/png",
-    costUsd: (json.usage && typeof json.usage.cost === "number") ? json.usage.cost : null,
-    model: IMAGE_MODEL,
+    buffer,
+    mediaType: res.headers.get("content-type") || "image/jpeg",
+    costUsd: 0,
+    model: `pollinations/${MODEL}`,
   };
 }
 
-module.exports = { generateImage, IMAGE_MODEL };
+module.exports = { generateImage, IMAGE_MODEL: MODEL };

@@ -15,7 +15,9 @@ app.use(express.static(path.join(__dirname, "..", "..", "public")));
 
 const MEDIA_DIR = path.join(__dirname, "..", "media");
 const IMAGES_DIR = path.join(MEDIA_DIR, "images");
+const AUDIO_DIR = path.join(MEDIA_DIR, "audio");
 fs.mkdirSync(IMAGES_DIR, { recursive: true });
+fs.mkdirSync(AUDIO_DIR, { recursive: true });
 app.use("/media", express.static(MEDIA_DIR));
 
 const CONFIDENCE_THRESHOLD = 2; // fewer than N approved examples => flag as low-confidence
@@ -141,6 +143,39 @@ function selectVisualMemoryForGeneration(creatorId, platform) {
   };
 }
 
+// ---------- Voice memory (voice generation, FR-17/FR-31-33) ----------
+
+function selectVoiceMemoryForGeneration(creatorId) {
+  const entries = allMemoryEntries(creatorId).filter((e) => e.modality === "voice");
+  const byCat = (cat) => entries.filter((e) => e.category === cat);
+  const selection = byCat("voice_selection").slice(-1);
+  const speed = byCat("voice_speed").slice(-2);
+  const tone = byCat("voice_tone").slice(-2);
+  const language = byCat("voice_language").slice(-1);
+  const approved = entries.filter((e) => e.category === "approved_example").slice(-3);
+  const rejected = entries.filter((e) => e.category === "rejected_example").slice(-2);
+  return {
+    selection,
+    speed,
+    tone,
+    language,
+    approved,
+    rejected,
+    all: [...selection, ...speed, ...tone, ...language, ...approved, ...rejected],
+  };
+}
+
+// Voice identity has no prompt to steer (TTS takes raw narration text), so the
+// one concrete lever memory can pull is which stock voice to use — the most
+// recent voice_selection entry (an Edge TTS voice ID, e.g. en-US-GuyNeural) wins if one exists.
+function resolveVoiceId(memory) {
+  if (memory.selection.length) {
+    const last = memory.selection[memory.selection.length - 1];
+    return last.content.trim();
+  }
+  return undefined;
+}
+
 function buildImagePrompt(sourceText, platform, memory) {
   const parts = [];
   parts.push(
@@ -261,18 +296,6 @@ app.post("/api/content/:id/generate", async (req, res) => {
       );
 
       results.push(db.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId));
-
-      try {
-        const { addJob } = require("./worker");
-        await addJob("TEXT_GENERATION", {
-          contentId: contentItem.id,
-          format,
-          prompt,
-          creatorAddress: req.body.creatorAddress || null
-        });
-      } catch (queueErr) {
-        console.error("[server] failed to enqueue text generation job:", queueErr.message);
-      }
     } catch (err) {
       results.push({ format, error: err.message });
     }
@@ -347,10 +370,12 @@ app.get("/api/campaigns/open", (req, res) => {
     )
     .all(creator.id);
 
+  const STALE_THRESHOLD_HOURS = 4;
   const nudges = rows.map((r) => {
     const planned = JSON.parse(r.planned_formats);
     const completed = JSON.parse(r.completed_formats);
     const outstanding = planned.filter((f) => !completed.includes(f));
+    const hoursOpen = (Date.now() - Date.parse(r.last_touched_at)) / 3600000;
     return {
       campaign_id: r.id,
       content_item_id: r.content_item_id,
@@ -359,6 +384,8 @@ app.get("/api/campaigns/open", (req, res) => {
       completed_formats: completed,
       outstanding_formats: outstanding,
       last_touched_at: r.last_touched_at,
+      hours_open: Math.round(hoursOpen * 10) / 10,
+      stale: hoursOpen >= STALE_THRESHOLD_HOURS,
     };
   });
 
@@ -498,6 +525,123 @@ app.post("/api/images/:id/feedback", (req, res) => {
   res.json(normalizeImage(db.prepare("SELECT * FROM image_assets WHERE id = ?").get(image.id)));
 });
 
+// ---------- Voice generation (FR-31-33) ----------
+
+// Shorts scripts (see FORMAT_LABELS) mix spoken lines ("VO: ...") with
+// bracketed scene/production directions ("[HOOK - 0:00-0:03]", "[ON-SCREEN
+// TEXT]", "[CAPTION]") that are meant to be read by a video editor, not
+// narrated aloud. Pull out only the VO: lines so auto-narration doesn't
+// speak stage directions verbatim.
+function extractNarration(scriptText) {
+  const voLines = [...scriptText.matchAll(/VO:\s*([^\[]+)/g)].map((m) => m[1].trim());
+  if (voLines.length) return voLines.join(" ");
+  return scriptText.replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+app.post("/api/content/:id/voice", async (req, res) => {
+  const contentItem = db.prepare("SELECT * FROM content_items WHERE id = ?").get(req.params.id);
+  if (!contentItem) return res.status(404).json({ error: "content item not found" });
+
+  let narrationText = req.body.text;
+  let draftId = req.body.draft_id || null;
+  if (!narrationText) {
+    const draft = draftId
+      ? db.prepare("SELECT * FROM drafts WHERE id = ? AND content_item_id = ?").get(draftId, contentItem.id)
+      : db.prepare(
+          "SELECT * FROM drafts WHERE content_item_id = ? AND format = 'shorts_script' ORDER BY created_at DESC LIMIT 1"
+        ).get(contentItem.id);
+    if (!draft) {
+      return res.status(400).json({
+        error: "no narration text provided and no shorts_script draft exists yet — generate one first or pass 'text' explicitly",
+      });
+    }
+    narrationText = extractNarration(draft.text);
+    draftId = draft.id;
+  }
+
+  try {
+    const { synthesizeVoice } = require("./voice");
+    const memory = selectVoiceMemoryForGeneration(contentItem.creator_id);
+    const requestedVoiceId = resolveVoiceId(memory);
+    const { buffer, mediaType, voiceId, model } = await synthesizeVoice(narrationText, { voiceId: requestedVoiceId });
+
+    const ext = mediaType.includes("mpeg") || mediaType.includes("mp3") ? "mp3" : "audio";
+    const audioId = randomUUID();
+    const filename = `${audioId}.${ext}`;
+    fs.writeFileSync(path.join(AUDIO_DIR, filename), buffer);
+
+    // No local mp3 decoder is wired, so duration is a rough estimate from
+    // word count (~150 wpm) rather than a measured value — good enough to
+    // show scene-timing intent, not claimed as exact.
+    const wordCount = narrationText.trim().split(/\s+/).filter(Boolean).length;
+    const durationMs = Math.round((wordCount / 150) * 60 * 1000);
+
+    const approvedCount = approvedCountForFormat(contentItem.creator_id, null, "voice");
+    const confidenceFlag = approvedCount < CONFIDENCE_THRESHOLD;
+    const confidenceReason = confidenceFlag
+      ? `Limited voice identity data (${approvedCount} approved example${approvedCount === 1 ? "" : "s"} on file) — treating as a first draft.`
+      : null;
+
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO audio_assets (id, content_item_id, draft_id, source_text, voice_id, provider, audio_url, duration_ms, memory_citations, confidence_flag, confidence_reason, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+    ).run(
+      audioId,
+      contentItem.id,
+      draftId,
+      narrationText,
+      voiceId,
+      model,
+      `/media/audio/${filename}`,
+      durationMs,
+      JSON.stringify(memory.all.map((m) => ({ id: m.id, category: m.category, content: m.content }))),
+      confidenceFlag ? 1 : 0,
+      confidenceReason,
+      now
+    );
+
+    res.json(normalizeAudio(db.prepare("SELECT * FROM audio_assets WHERE id = ?").get(audioId)));
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+function normalizeAudio(a) {
+  if (!a) return a;
+  return { ...a, memory_citations: JSON.parse(a.memory_citations), confidence_flag: !!a.confidence_flag };
+}
+
+app.get("/api/content/:id/voice", (req, res) => {
+  const audio = db
+    .prepare("SELECT * FROM audio_assets WHERE content_item_id = ? ORDER BY created_at ASC")
+    .all(req.params.id);
+  res.json(audio.map(normalizeAudio));
+});
+
+app.post("/api/voice/:id/feedback", (req, res) => {
+  const { status, note } = req.body;
+  if (!["approved", "rejected", "edited"].includes(status)) {
+    return res.status(400).json({ error: "status must be approved, rejected, or edited" });
+  }
+  const audio = db.prepare("SELECT * FROM audio_assets WHERE id = ?").get(req.params.id);
+  if (!audio) return res.status(404).json({ error: "audio not found" });
+
+  const contentItem = db.prepare("SELECT * FROM content_items WHERE id = ?").get(audio.content_item_id);
+  db.prepare("UPDATE audio_assets SET status = ?, feedback_note = ? WHERE id = ?").run(status, note || null, audio.id);
+
+  if (status === "approved") {
+    insertMemoryEntry(contentItem.creator_id, "approved_example", audio.source_text.slice(0, 2000), null, audio.id, "voice");
+  } else if (status === "rejected") {
+    insertMemoryEntry(contentItem.creator_id, "rejected_example", audio.source_text.slice(0, 2000), null, audio.id, "voice");
+    if (note) insertMemoryEntry(contentItem.creator_id, "voice_tone", note, null, audio.id, "voice");
+  } else if (status === "edited") {
+    if (note) insertMemoryEntry(contentItem.creator_id, "voice_tone", note, null, audio.id, "voice");
+  }
+
+  res.json(normalizeAudio(db.prepare("SELECT * FROM audio_assets WHERE id = ?").get(audio.id)));
+});
+
 // ---------- Session diff (FR-15) ----------
 
 app.get("/api/content/:id/diff", (req, res) => {
@@ -524,6 +668,13 @@ app.get("/api/memory-graph", (req, res) => {
     .prepare(
       `SELECT image_assets.* FROM image_assets
        JOIN content_items ON content_items.id = image_assets.content_item_id
+       WHERE content_items.creator_id = ?`
+    )
+    .all(creator.id);
+  const audio = db
+    .prepare(
+      `SELECT audio_assets.* FROM audio_assets
+       JOIN content_items ON content_items.id = audio_assets.content_item_id
        WHERE content_items.creator_id = ?`
     )
     .all(creator.id);
@@ -556,6 +707,15 @@ app.get("/api/memory-graph", (req, res) => {
       format: img.platform,
       created_at: img.created_at,
     })),
+    ...audio.map((a) => ({
+      id: a.id,
+      type: "audio",
+      category: "audio",
+      modality: "voice",
+      label: "voiceover",
+      format: null,
+      created_at: a.created_at,
+    })),
   ];
 
   const edges = [];
@@ -569,6 +729,12 @@ app.get("/api/memory-graph", (req, res) => {
     const citations = JSON.parse(img.memory_citations || "[]");
     for (const c of citations) {
       edges.push({ from: c.id, to: img.id });
+    }
+  }
+  for (const a of audio) {
+    const citations = JSON.parse(a.memory_citations || "[]");
+    for (const c of citations) {
+      edges.push({ from: c.id, to: a.id });
     }
   }
 

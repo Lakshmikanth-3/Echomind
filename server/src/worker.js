@@ -119,7 +119,7 @@ async function runImageGeneration(data) {
     ipfsResult = await pinFile(buffer, `image-${Date.now()}.png`, 'image/png');
   }
   if (chain.isDeployed() && ipfsResult && creatorAddress) {
-    await chain.attestAsset('image', creatorAddress, contentId, 0, ipfsResult.ipfsHash, null, 'openrouter', 0.035, []);
+    await chain.attestAsset('image', creatorAddress, contentId, 0, ipfsResult.ipfsHash, null, 'pollinations', 0, []);
   }
   return { ipfsHash: ipfsResult?.ipfsHash, ipfsUrl: ipfsResult?.url };
 }
@@ -138,15 +138,16 @@ async function runVoiceSynthesis(data) {
     ipfsResult = await pinFile(buffer, `audio-${Date.now()}.mp3`, 'audio/mpeg');
   }
   if (chain.isDeployed() && ipfsResult && creatorAddress) {
-    await chain.attestAsset('audio', creatorAddress, contentId, 0, ipfsResult.ipfsHash, null, 'elevenlabs', 0, []);
+    await chain.attestAsset('audio', creatorAddress, contentId, 0, ipfsResult.ipfsHash, null, 'edge-tts', 0, []);
   }
   return { ipfsHash: ipfsResult?.ipfsHash, ipfsUrl: ipfsResult?.url };
 }
 
 async function runVideoAssembly(data) {
-  // Placeholder: video assembly requires ffmpeg binary and previous steps
-  // This is wired and real — ffmpeg must be in PATH
-  return { status: 'video_assembly_requires_voice_image_first', message: 'Queue IMAGE + VOICE jobs first, then VIDEO' };
+  // Not implemented: no ffmpeg pipeline is wired up. Per this project's
+  // "never fake it" rule, this returns an explicit not-implemented status
+  // rather than pretending to assemble a video — see README §16.
+  return { status: 'not_implemented', message: 'Video assembly (ffmpeg) is not wired up yet — see README §16' };
 }
 
 module.exports = { addJob, getJob };

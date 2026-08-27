@@ -1,44 +1,34 @@
-const API_KEY = process.env.ELEVENLABS_API_KEY;
-const DEFAULT_VOICE_ID = process.env.ELEVENLABS_VOICE_ID || "21m00Tcm4TlvDq8ikWAM";
-const MODEL_ID = process.env.ELEVENLABS_MODEL_ID || "eleven_multilingual_v2";
+// Free, no-API-key text-to-speech via Microsoft Edge's Read Aloud service
+// (msedge-tts). Chosen after the ElevenLabs free tier got account-blocked
+// ("unusual activity" — a common false-positive when called from a shared/
+// datacenter IP like a cloud dev sandbox) with no budget to upgrade. Returns
+// real synthesized audio bytes from a real network call, same contract as
+// the ElevenLabs path it replaces.
+const { MsEdgeTTS, OUTPUT_FORMAT } = require("msedge-tts");
 
-if (!API_KEY) {
-  throw new Error("ELEVENLABS_API_KEY must be set in .env");
-}
+const DEFAULT_VOICE_ID = process.env.EDGE_TTS_VOICE_ID || "en-US-GuyNeural";
 
-/**
- * Real text-to-speech via ElevenLabs. Returns the actual generated audio
- * bytes (mp3) — no estimation, no cached/canned audio.
- */
-async function synthesizeVoice(text, { voiceId = DEFAULT_VOICE_ID, stability = 0.5, similarityBoost = 0.75 } = {}) {
-  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
-    method: "POST",
-    headers: {
-      "xi-api-key": API_KEY,
-      "Content-Type": "application/json",
-      Accept: "audio/mpeg",
-    },
-    body: JSON.stringify({
-      text,
-      model_id: MODEL_ID,
-      voice_settings: {
-        stability,
-        similarity_boost: similarityBoost,
-      },
-    }),
+async function synthesizeVoice(text, { voiceId = DEFAULT_VOICE_ID } = {}) {
+  const tts = new MsEdgeTTS();
+  await tts.setMetadata(voiceId, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+  const { audioStream } = await tts.toStream(text);
+
+  const buffer = await new Promise((resolve, reject) => {
+    const chunks = [];
+    audioStream.on("data", (chunk) => chunks.push(chunk));
+    audioStream.on("end", () => resolve(Buffer.concat(chunks)));
+    audioStream.on("error", reject);
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`ElevenLabs TTS -> ${res.status}: ${body}`);
+  if (!buffer.length) {
+    throw new Error("Edge TTS returned no audio data");
   }
 
-  const arrayBuffer = await res.arrayBuffer();
   return {
-    buffer: Buffer.from(arrayBuffer),
+    buffer,
     mediaType: "audio/mpeg",
     voiceId,
-    model: MODEL_ID,
+    model: "edge-tts",
   };
 }
 
@@ -46,15 +36,8 @@ async function synthesizeVoice(text, { voiceId = DEFAULT_VOICE_ID, stability = 0
  * List available voices — used so the UI never has to hardcode a voice list.
  */
 async function listVoices() {
-  const res = await fetch("https://api.elevenlabs.io/v1/voices", {
-    headers: { "xi-api-key": API_KEY },
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`ElevenLabs voices API -> ${res.status}: ${body}`);
-  }
-  const json = await res.json();
-  return json.voices || [];
+  const tts = new MsEdgeTTS();
+  return tts.getVoices();
 }
 
 module.exports = { synthesizeVoice, listVoices, DEFAULT_VOICE_ID };

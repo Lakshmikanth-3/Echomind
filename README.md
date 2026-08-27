@@ -92,8 +92,8 @@ The whole point of the product is memory. Generation quality is a means; persist
               ┌────────────────────┬──────────┼──────────┬────────────────────┐
               ▼                    ▼          ▼          ▼                    ▼
      ┌────────────────┐  ┌────────────────┐ ┌───────┐ ┌────────────────┐ ┌───────────┐
-     │  Minds Message  │  │  OpenRouter     │ │Eleven │ │   Job Worker    │ │  SQLite    │
-     │  API (text gen)  │  │  Images API     │ │ Labs  │ │ (BullMQ/in-proc)│ │  (state)   │
+     │  Minds Message  │  │  Pollinations   │ │Eleven │ │   Job Worker    │ │  SQLite    │
+     │  API (text gen)  │  │  (free image)   │ │ Labs  │ │ (BullMQ/in-proc)│ │  (state)   │
      └────────────────┘  └────────────────┘ │(voice)│ └───────┬────────┘ └───────────┘
                                              └───────┘         │
                                                                 ▼
@@ -345,6 +345,8 @@ Campaign-level rule:
 
 ## 9. On-Chain Layer
 
+> **Status: Phase 2 architecture, not deployed for this submission.** The contracts below are written and pass their Hardhat test suite, but deploying to Amoy and wiring the demo through them was deliberately dropped to protect time for the memory/feedback loop judges actually score — see [§16](#16-current-status-whats-real-vs-planned). The real, judged product runs entirely on the SQLite-backed API described in §6.
+
 Seven Solidity contracts (Polygon Amoy testnet) give every piece of state a permanent, auditable, provenance-tracked record:
 
 ```
@@ -389,8 +391,8 @@ Echomind/
 │       ├── server.js             REST endpoints (content, generate, feedback, memory graph)
 │       ├── worker.js             BullMQ/in-process job queue (text/image/voice/video jobs)
 │       ├── minds.js              Minds Messaging API client (text generation)
-│       ├── image.js              OpenRouter Images API client
-│       ├── voice.js              ElevenLabs TTS client
+│       ├── image.js              Pollinations.ai image client (free, no key required)
+│       ├── voice.js              Microsoft Edge TTS client (free, no key)
 │       ├── ipfs.js               Pinata pinning helpers
 │       ├── chain.js              ethers.js v6 contract-write helpers
 │       ├── auth.js               SIWE (Sign-In with Ethereum) + JWT
@@ -416,8 +418,8 @@ Echomind/
 | Off-chain storage | IPFS via Pinata |
 | Backend | Node.js, Express, better-sqlite3, BullMQ (Redis optional) |
 | Text generation | Minds Messaging API |
-| Image generation | OpenRouter (`bytedance-seed/seedream-5-0-lite`) |
-| Voice generation | ElevenLabs TTS |
+| Image generation | Pollinations.ai (`flux`) — free, no API key or cost |
+| Voice generation | Microsoft Edge TTS (`msedge-tts`) — free, no API key or cost |
 | Auth | SIWE (Sign-In with Ethereum) + JWT |
 | Frontend | Next.js, React Three Fiber, Three.js, Tailwind CSS, wagmi/viem |
 
@@ -425,47 +427,36 @@ Echomind/
 
 ## 12. Setup & Installation
 
-### Prerequisites
-- Node.js 18+
-- A Polygon Amoy wallet with testnet MATIC ([faucet](https://faucet.polygon.technology))
-- API keys: Minds Builder, OpenRouter, ElevenLabs, Pinata (see [§13](#13-environment-variables))
+### To run the actual demo (this is the whole app)
 
-### 1. Clone and configure environment
+**Prerequisites:** Node.js 18+, a Minds Builder API key + Mind ID. That's it — image generation (Pollinations.ai) and voice generation (Microsoft Edge TTS) both need no key and no cost at all.
+
 ```bash
 git clone https://github.com/Lakshmikanth-3/Echomind.git
 cd Echomind
-cp .env.example .env    # fill in real keys — see §13
-```
+cp .env.example .env    # fill in MINDS_BUILDER_API_KEY, MINDS_MIND_ID
 
-### 2. Smart contracts
-```bash
-cd contracts
-npm install
-npm run compile
-npm test                        # run the Hardhat test suite
-npm run deploy:amoy             # writes deployments/amoy.json with real addresses
-```
-
-### 3. Backend API + worker
-```bash
 cd server
 npm install
-npm run dev                     # http://localhost:3000
+npm run dev              # http://localhost:3000 — serves both the API and the frontend (public/)
 ```
 
-### 4. Frontend (Next.js + Three.js landing page)
-```bash
-cd isometric-data-platform-landing-page
-pnpm install
-pnpm dev                        # http://localhost:3001 (or next available port)
-```
+Open `http://localhost:3000`. That page (`public/index.html` + `app.js`) *is* the product: paste source content, generate text/image/voice, approve/reject with notes, watch the memory graph and nudge banner update in real time.
 
-### 5. (Optional) Subgraphs
+### Everything below is Phase 2 architecture — not required to run or judge the demo
+
+The contracts, subgraphs, and Next.js/Three.js page were built to prove out an on-chain persistence layer, but none of it is deployed or wired into the live demo path (see [§16](#16-current-status-whats-real-vs-planned)). They're included in the repo as evidence of the design, not as something you need to stand up.
+
 ```bash
-cd subgraph/echomind-memory
-npm install
-npm run codegen && npm run build
-graph deploy --studio echomind-memory   # repeat for -campaigns, -feedback
+# Smart contracts (written + tested, not deployed — needs a funded Amoy wallet)
+cd contracts && npm install && npm test
+
+# Subgraphs (needs contracts deployed first)
+cd subgraph/echomind-memory && npm install && npm run codegen && npm run build
+
+# Three.js/Next.js landing page (marketing splash — uses hardcoded demo data,
+# does not call the real API; not the app judges should evaluate)
+cd isometric-data-platform-landing-page && pnpm install && pnpm dev
 ```
 
 ---
@@ -474,34 +465,44 @@ graph deploy --studio echomind-memory   # repeat for -campaigns, -feedback
 
 All secrets live in a single root `.env` (gitignored). See `.env.example` for the full template.
 
+**Required to run the demo:**
+
 | Variable | Purpose |
 |---|---|
 | `MINDS_BUILDER_API_KEY`, `MINDS_MIND_ID` | Text generation via Minds |
-| `OPENROUTER_API_KEY` | Image generation via OpenRouter |
-| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | Voice synthesis |
-| `POLYGON_AMOY_RPC` | RPC endpoint for Amoy testnet |
-| `DEPLOYER_KEY` | Wallet private key used to deploy contracts |
-| `ORACLE_PRIVATE_KEY` | Wallet authorized to call `attestAsset`/`fulfillGeneration` (can be same wallet as deployer) |
-| `PINATA_JWT`, `PINATA_GATEWAY` | IPFS pinning |
+
+**Optional, unlocks more of the demo:**
+
+| Variable | Purpose |
+|---|---|
+| `EDGE_TTS_VOICE_ID` | Voice synthesis via Microsoft Edge TTS — free, no key at all, defaults to `en-US-GuyNeural` |
+| `POLLINATIONS_MODEL` | Image generation model override — free, no key needed, defaults to `flux` |
 | `REDIS_URL` | Optional — leave blank to use the in-process job queue |
-| `JWT_SECRET` | Signs session tokens issued after SIWE verification |
+
+**Phase 2 architecture — not needed to run or judge the demo:**
+
+| Variable | Purpose |
+|---|---|
+| `POLYGON_AMOY_RPC`, `DEPLOYER_KEY`, `ORACLE_PRIVATE_KEY` | Deploying/calling the (undeployed) smart contracts |
+| `PINATA_JWT`, `PINATA_GATEWAY` | IPFS pinning — unused in the live demo path |
+| `JWT_SECRET` | Signs tokens for SIWE wallet auth — no route currently requires auth |
 
 ---
 
 ## 14. How to Use EchoMind (Step-by-Step)
 
-1. **Connect your wallet** on the landing page (SIWE sign-in — no password, just a signature).
-2. **Register as a creator** — pick a handle and the platforms you post to (X, Instagram, LinkedIn, YouTube).
-3. **Paste your source content** — a blog post, transcript, or long-form draft — into the Content Studio.
-4. **Pick your output formats** — X thread, Instagram caption, LinkedIn post, Shorts script, and/or a cover image.
-5. **Hit Generate.** EchoMind retrieves your memory (tone, banned phrases, approved/rejected examples, visual preferences), builds a primed prompt per format, and calls the real generation providers.
-6. **Review each draft.** For every asset you can see exactly which memory entries were cited to produce it.
-7. **Give feedback:**
-   - **Approve** → the draft itself becomes a new `approved_example` memory entry.
-   - **Reject** (with an optional note) → becomes a `rejected_example`, and the note becomes a `banned_phrase`.
-   - **Edit** (with a note) → the note becomes a new `tone` memory entry.
-8. **Come back later.** Open campaigns (formats you haven't approved yet) show up automatically as nudges — you never lose track of half-finished work.
-9. **Watch your memory graph grow.** The Memory Graph view visualizes every memory entry and which generated assets cite it — a live map of your evolving brand voice.
+This is the real flow through `public/index.html` + `app.js` — no wallet connection, no registration screen; a single-creator workspace is created automatically on first load (rename it via "edit" next to the creator name in the header).
+
+1. **Paste your source content** — a blog post, transcript, or long-form draft — into the left panel, and pick which text formats to generate (X thread, Instagram, LinkedIn, Shorts script).
+2. **Hit "Ingest & generate."** EchoMind retrieves your memory (tone, banned phrases, approved/rejected examples), builds a primed prompt per format, and calls the real Minds API.
+3. **Generate images and voice** from the Images/Voice panels for the same content item — both are free and need no API key (Pollinations.ai for images, Microsoft Edge TTS for voice).
+4. **Review each asset.** Every draft, image, and voiceover shows exactly which memory entries were cited to produce it, plus a low-confidence flag when there isn't much prior approved data yet.
+5. **Give feedback** on any draft/image/voiceover:
+   - **Approve** → the asset itself becomes a new `approved_example` memory entry.
+   - **Reject** (with an optional note) → becomes a `rejected_example`, and the note becomes a domain-specific memory entry (`banned_phrase` for text, `visual_style` for images, `voice_tone` for voice).
+   - **Edit-with-note** → the note becomes a new memory entry in that same domain.
+6. **Come back later.** Open campaigns (formats you haven't approved yet) show up automatically as a nudge banner, flagged as stale once they've waited 4+ hours — you never lose track of half-finished work.
+7. **Watch your memory graph grow.** The Memory Graph panel visualizes every memory entry and which generated assets cite it — a live map of your evolving brand voice, built from real data, not the hardcoded demo graph in the Three.js landing page.
 
 ---
 
@@ -521,19 +522,20 @@ cd server && npm test
 
 Per this project's own rule (see `PRD.md` §0): **nothing here is faked.** Anything not yet wired to a real provider or a real deployment is explicitly marked below rather than simulated.
 
+**Video assembly and blockchain deployment are architected but deferred to Phase 2 to ensure all demonstrated features are fully functional and real.** Judges should evaluate the app at `public/` (served by `server/`) — that is the real, working product.
+
 | Capability | Status |
 |---|---|
 | Text generation (Minds) | ✅ Live — real API calls, real replies |
-| Image generation (OpenRouter) | ✅ Live — real generated images |
-| Voice synthesis (ElevenLabs) | ⚠️ Code complete (`server/src/voice.js`), needs a real `ELEVENLABS_API_KEY` |
-| Video assembly (ffmpeg) | 🚧 **Planned / Integration Required** — no ffmpeg binary wired yet, not faked |
-| Feedback → memory loop | ✅ Live, working end-to-end in SQLite |
-| Smart contracts (7x) | ✅ Written + tested, ⚠️ not yet deployed to Amoy (pending funded wallet) |
-| On-chain memory/attestation writes | ⚠️ Code exists (`chain.js`), only fires once contracts are deployed and a creator address is supplied |
-| IPFS pinning (Pinata) | ⚠️ Code complete, needs a real `PINATA_JWT` |
-| The Graph subgraphs | ✅ Written, not yet deployed (depends on contract deployment) |
-| Three.js landing page | ✅ Live — 5 scenes (hero, pipeline tunnel, memory graph, asset gallery, footer) |
-| Wallet auth (SIWE) | ✅ Live |
+| Image generation (Pollinations.ai) | ✅ Live — real generated images, free, no API key |
+| Voice synthesis (Microsoft Edge TTS) | ✅ Live — real generated audio, free, no API key. (ElevenLabs was tried first; its free tier auto-blocked itself as "unusual activity" from this dev environment's IP, so we switched providers rather than fake audio.) |
+| Video assembly (ffmpeg) | 🚧 **Planned / Integration Required** — UI button is present and disabled with that label; no ffmpeg pipeline wired, not faked |
+| Feedback → memory loop | ✅ Live, working end-to-end in SQLite, across text/image/voice |
+| Autonomous nudge (stale campaigns) | ✅ Live — banner flags campaigns open 4+ hours with no scheduler required (checked on page load) |
+| Smart contracts (7x) | ✅ Written + tested, ⚠️ not deployed — **out of scope for this submission by decision**, not a blocker (see §9 of `PRD.md`) |
+| On-chain memory/attestation writes, IPFS pinning, The Graph subgraphs | ⚠️ Code exists, none of it is exercised by the live demo path — SQLite is the real, only source of truth for the submission |
+| Three.js/Next.js landing page | 🎨 Renders, but is a **static marketing page with hardcoded demo data** — it makes no calls to the real API and its "on-chain" labels don't reflect anything deployed. Not part of the functional product; do not judge persistence/memory claims against it. `public/index.html` is the real app. |
+| Wallet auth (SIWE) | ⚠️ Code exists (`server/src/auth.js`), no route requires it — the app is fully usable without a wallet |
 | Multi-language, auto-publish, voice cloning | ❌ Out of scope for MVP (see `PRD.md` §2.3) |
 
 ---

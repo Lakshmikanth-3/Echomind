@@ -75,6 +75,24 @@ CREATE TABLE IF NOT EXISTS image_assets (
   created_at TEXT NOT NULL,
   FOREIGN KEY (content_item_id) REFERENCES content_items(id)
 );
+
+CREATE TABLE IF NOT EXISTS audio_assets (
+  id TEXT PRIMARY KEY,
+  content_item_id TEXT NOT NULL,
+  draft_id TEXT,
+  source_text TEXT NOT NULL,
+  voice_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  audio_url TEXT NOT NULL,
+  duration_ms INTEGER,
+  memory_citations TEXT NOT NULL DEFAULT '[]',
+  confidence_flag INTEGER NOT NULL DEFAULT 0,
+  confidence_reason TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  feedback_note TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (content_item_id) REFERENCES content_items(id)
+);
 `);
 
 // Migration: memory_entries predates the multimodal (visual/video/voice) memory

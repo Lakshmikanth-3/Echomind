@@ -47,6 +47,36 @@
       <div id="draftsList"></div>
     </div>
 
+    <div id="imagesPanel" class="card">
+      <h2>Images</h2>
+      <p class="hint">Real images generated per platform, styled from your visual identity memory.</p>
+      <div class="formats" id="imagePlatforms">
+        <label><input type="checkbox" value="instagram" checked /> Instagram</label>
+        <label><input type="checkbox" value="x_thread" /> X header</label>
+        <label><input type="checkbox" value="linkedin" /> LinkedIn</label>
+        <label><input type="checkbox" value="shorts_script" /> Shorts cover</label>
+      </div>
+      <button id="generateImagesBtn" class="primary" disabled>Generate images</button>
+      <p id="imagesStatus" class="status-line"></p>
+      <div id="imagesGrid" class="asset-grid"></div>
+    </div>
+
+    <div id="voicePanel" class="card">
+      <h2>Voice</h2>
+      <p class="hint">Real Microsoft Edge TTS narration of the latest Shorts/Reels script — free, no API key.</p>
+      <button id="generateVoiceBtn" class="primary" disabled>Generate voiceover</button>
+      <p id="voiceStatus" class="status-line"></p>
+      <div id="voiceList" class="asset-grid"></div>
+    </div>
+
+    <div id="videoPanel" class="card">
+      <h2>Video</h2>
+      <p class="hint">Scene-by-scene AI-assembled video (images + voice + ffmpeg).</p>
+      <button class="primary" disabled title="Video assembly (ffmpeg pipeline) is not wired up yet — see README">
+        Generate video — Planned / Integration Required
+      </button>
+    </div>
+
     <div class="card">
       <h2>Live memory graph</h2>
       <p class="hint">Grows as feedback is submitted. Nodes = memory entries and drafts; edges = which memory shaped which draft.</p>
