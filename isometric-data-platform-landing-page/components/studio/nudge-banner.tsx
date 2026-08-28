@@ -1,8 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
-import { formatLabel, formatHoursOpen, type OpenCampaign } from '@/lib/api';
+import { formatLabel, formatHoursOpen, getAutopilotStatus, type AutopilotStatus, type OpenCampaign } from '@/lib/api';
+
+function timeAgo(iso: string): string {
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  return `${Math.round(seconds / 60)}m ago`;
+}
 
 export function NudgeBanner({
   openCampaigns,
@@ -12,6 +18,14 @@ export function NudgeBanner({
   onResume: (contentId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [autopilot, setAutopilot] = useState<AutopilotStatus | null>(null);
+
+  useEffect(() => {
+    const load = () => getAutopilotStatus().then(setAutopilot).catch(() => {});
+    load();
+    const id = setInterval(load, 20000);
+    return () => clearInterval(id);
+  }, []);
 
   if (!openCampaigns || openCampaigns.length === 0) return null;
 
@@ -78,6 +92,14 @@ export function NudgeBanner({
           </div>
         ))}
       </div>
+
+      {autopilot && autopilot.lastRunAt && (
+        <p className="mt-3 pt-2 border-t border-amber-200/60 text-[11px] text-amber-700/80">
+          🤖 EchoMind autopilot is checking these on its own — last check {timeAgo(autopilot.lastRunAt)}
+          {autopilot.lastResults.length > 0 &&
+            ` · auto-generated ${autopilot.lastResults.filter((r) => r.ok).length} format(s) this round`}
+        </p>
+      )}
     </div>
   );
 }

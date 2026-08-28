@@ -315,3 +315,15 @@ export function getOpenCampaigns(): Promise<OpenCampaign[]> {
 export function getMemoryGraph(): Promise<{ nodes: MemoryGraphNode[]; edges: MemoryGraphEdge[] }> {
   return api("/api/memory-graph");
 }
+
+// ---------- Autopilot (autonomous follow-up) ----------
+
+export interface AutopilotStatus {
+  runs: number;
+  lastRunAt: string | null;
+  lastResults: { campaignId: string; format: string; ok: boolean; error: string | null }[];
+}
+
+export function getAutopilotStatus(): Promise<AutopilotStatus> {
+  return api<AutopilotStatus>("/api/autopilot/status");
+}

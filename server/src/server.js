@@ -1072,9 +1072,18 @@ app.get('/api/chain/creator/:address', async (req, res) => {
   }
 });
 
+const { startAutopilot, getAutopilotStatus } = require("./autopilot");
+
+app.get("/api/autopilot/status", (req, res) => {
+  res.json(getAutopilotStatus());
+});
+
 const PORT = process.env.PORT || 3000;
 if (require.main === module) {
-  app.listen(PORT, () => console.log(`EchoMind server listening on http://localhost:${PORT}`));
+  app.listen(PORT, () => {
+    console.log(`EchoMind server listening on http://localhost:${PORT}`);
+    startAutopilot(db, { port: PORT });
+  });
 }
 
 module.exports = app;
