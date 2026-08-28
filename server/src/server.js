@@ -7,17 +7,24 @@ const fs = require("fs");
 const db = require("./db");
 const { askMind } = require("./minds");
 const { generateImage } = require("./image");
+const {
+  generateLocalFallbackText,
+  generateLocalFallbackImage,
+  generateLocalFallbackAudio,
+  breakIntoScenesLocal,
+} = require("./local-fallback");
 
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
-app.use(express.static(path.join(__dirname, "..", "..", "public")));
 
 const MEDIA_DIR = path.join(__dirname, "..", "media");
 const IMAGES_DIR = path.join(MEDIA_DIR, "images");
 const AUDIO_DIR = path.join(MEDIA_DIR, "audio");
+const VIDEO_DIR = path.join(MEDIA_DIR, "video");
 fs.mkdirSync(IMAGES_DIR, { recursive: true });
 fs.mkdirSync(AUDIO_DIR, { recursive: true });
+fs.mkdirSync(VIDEO_DIR, { recursive: true });
 app.use("/media", express.static(MEDIA_DIR));
 
 const CONFIDENCE_THRESHOLD = 2; // fewer than N approved examples => flag as low-confidence
@@ -265,40 +272,52 @@ app.post("/api/content/:id/generate", async (req, res) => {
     return res.status(400).json({ error: "no formats to generate; all planned formats already completed" });
   }
 
+  const allowLocalFallback = req.body.allowLocalFallback === true;
   const results = [];
   for (const format of requestedFormats) {
+    const memory = selectMemoryForGeneration(contentItem.creator_id, format);
+    let draftText;
+    let source = "live";
     try {
-      const memory = selectMemoryForGeneration(contentItem.creator_id, format);
       const prompt = buildGenerationPrompt(contentItem.raw_text, format, memory);
-      const draftText = await askMind(CONVERSATION_ALIAS, prompt);
+      draftText = await askMind(CONVERSATION_ALIAS, prompt);
+    } catch (err) {
+      if (!allowLocalFallback) {
+        results.push({ format, error: err.message });
+        continue;
+      }
+      draftText = generateLocalFallbackText(contentItem.raw_text, format, memory);
+      source = "local_fallback";
+    }
 
-      const approvedCount = approvedCountForFormat(contentItem.creator_id, format);
-      const confidenceFlag = approvedCount < CONFIDENCE_THRESHOLD;
-      const confidenceReason = confidenceFlag
+    const approvedCount = approvedCountForFormat(contentItem.creator_id, format);
+    const confidenceFlag = approvedCount < CONFIDENCE_THRESHOLD;
+    const confidenceReason =
+      source === "local_fallback"
+        ? "Built locally from your source text — the live AI text service was unavailable when this was generated."
+        : confidenceFlag
         ? `Limited voice data for this format (${approvedCount} approved example${approvedCount === 1 ? "" : "s"} on file) — treating as a first draft.`
         : null;
 
-      const draftId = randomUUID();
-      const now = new Date().toISOString();
-      db.prepare(
-        `INSERT INTO drafts (id, content_item_id, format, text, memory_version, memory_citations, confidence_flag, confidence_reason, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
-      ).run(
-        draftId,
-        contentItem.id,
-        format,
-        draftText,
-        memoryVersion(contentItem.creator_id),
-        JSON.stringify(memory.all.map((m) => ({ id: m.id, category: m.category, content: m.content }))),
-        confidenceFlag ? 1 : 0,
-        confidenceReason,
-        now
-      );
+    const draftId = randomUUID();
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO drafts (id, content_item_id, format, text, memory_version, memory_citations, confidence_flag, confidence_reason, status, source, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+    ).run(
+      draftId,
+      contentItem.id,
+      format,
+      draftText,
+      memoryVersion(contentItem.creator_id),
+      JSON.stringify(memory.all.map((m) => ({ id: m.id, category: m.category, content: m.content }))),
+      confidenceFlag ? 1 : 0,
+      confidenceReason,
+      source,
+      now
+    );
 
-      results.push(db.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId));
-    } catch (err) {
-      results.push({ format, error: err.message });
-    }
+    results.push(db.prepare("SELECT * FROM drafts WHERE id = ?").get(draftId));
   }
 
   db.prepare("UPDATE campaigns SET last_touched_at = ? WHERE id = ?").run(new Date().toISOString(), campaign.id);
@@ -443,48 +462,63 @@ app.post("/api/content/:id/images", async (req, res) => {
   if (!contentItem) return res.status(404).json({ error: "content item not found" });
 
   const platforms = req.body.platforms && req.body.platforms.length ? req.body.platforms : DEFAULT_IMAGE_PLATFORMS;
+  const allowLocalFallback = req.body.allowLocalFallback === true;
   const results = [];
   for (const platform of platforms) {
+    const memory = selectVisualMemoryForGeneration(contentItem.creator_id, platform);
+    const prompt = buildImagePrompt(contentItem.raw_text, platform, memory);
+    const aspectRatio = PLATFORM_ASPECT_RATIO[platform] || "1:1";
+
+    let buffer, mediaType, costUsd, model, source;
     try {
-      const memory = selectVisualMemoryForGeneration(contentItem.creator_id, platform);
-      const prompt = buildImagePrompt(contentItem.raw_text, platform, memory);
-      const aspectRatio = PLATFORM_ASPECT_RATIO[platform] || "1:1";
-      const { buffer, mediaType, costUsd, model } = await generateImage(prompt, { aspectRatio });
+      ({ buffer, mediaType, costUsd, model } = await generateImage(prompt, { aspectRatio }));
+      source = "live";
+    } catch (err) {
+      if (!allowLocalFallback) {
+        results.push({ platform, error: err.message });
+        continue;
+      }
+      ({ buffer, mediaType } = generateLocalFallbackImage(prompt, aspectRatio));
+      costUsd = 0;
+      model = "local-fallback";
+      source = "local_fallback";
+    }
 
-      const ext = mediaType.includes("png") ? "png" : mediaType.includes("webp") ? "webp" : "jpg";
-      const imageId = randomUUID();
-      const filename = `${imageId}.${ext}`;
-      fs.writeFileSync(path.join(IMAGES_DIR, filename), buffer);
+    const ext = mediaType.includes("svg") ? "svg" : mediaType.includes("png") ? "png" : mediaType.includes("webp") ? "webp" : "jpg";
+    const imageId = randomUUID();
+    const filename = `${imageId}.${ext}`;
+    fs.writeFileSync(path.join(IMAGES_DIR, filename), buffer);
 
-      const approvedCount = approvedCountForFormat(contentItem.creator_id, platform, "visual");
-      const confidenceFlag = approvedCount < CONFIDENCE_THRESHOLD;
-      const confidenceReason = confidenceFlag
+    const approvedCount = approvedCountForFormat(contentItem.creator_id, platform, "visual");
+    const confidenceFlag = approvedCount < CONFIDENCE_THRESHOLD;
+    const confidenceReason =
+      source === "local_fallback"
+        ? "Built locally — the live image generation service was unavailable when this was generated."
+        : confidenceFlag
         ? `Limited visual identity data for this format (${approvedCount} approved example${approvedCount === 1 ? "" : "s"} on file) — treating as a first draft.`
         : null;
 
-      const now = new Date().toISOString();
-      db.prepare(
-        `INSERT INTO image_assets (id, content_item_id, platform, prompt, aspect_ratio, provider, image_url, cost_usd, memory_citations, confidence_flag, confidence_reason, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
-      ).run(
-        imageId,
-        contentItem.id,
-        platform,
-        prompt,
-        aspectRatio,
-        model,
-        `/media/images/${filename}`,
-        costUsd,
-        JSON.stringify(memory.all.map((m) => ({ id: m.id, category: m.category, content: m.content }))),
-        confidenceFlag ? 1 : 0,
-        confidenceReason,
-        now
-      );
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO image_assets (id, content_item_id, platform, prompt, aspect_ratio, provider, image_url, cost_usd, memory_citations, confidence_flag, confidence_reason, status, source, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+    ).run(
+      imageId,
+      contentItem.id,
+      platform,
+      prompt,
+      aspectRatio,
+      model,
+      `/media/images/${filename}`,
+      costUsd,
+      JSON.stringify(memory.all.map((m) => ({ id: m.id, category: m.category, content: m.content }))),
+      confidenceFlag ? 1 : 0,
+      confidenceReason,
+      source,
+      now
+    );
 
-      results.push(db.prepare("SELECT * FROM image_assets WHERE id = ?").get(imageId));
-    } catch (err) {
-      results.push({ platform, error: err.message });
-    }
+    results.push(db.prepare("SELECT * FROM image_assets WHERE id = ?").get(imageId));
   }
 
   res.json({ images: results.map(normalizeImage) });
@@ -559,33 +593,48 @@ app.post("/api/content/:id/voice", async (req, res) => {
     draftId = draft.id;
   }
 
+  const allowLocalFallback = req.body.allowLocalFallback === true;
+  const memory = selectVoiceMemoryForGeneration(contentItem.creator_id);
+  let buffer, mediaType, voiceId, model, durationMs, source;
   try {
     const { synthesizeVoice } = require("./voice");
-    const memory = selectVoiceMemoryForGeneration(contentItem.creator_id);
     const requestedVoiceId = resolveVoiceId(memory);
-    const { buffer, mediaType, voiceId, model } = await synthesizeVoice(narrationText, { voiceId: requestedVoiceId });
-
-    const ext = mediaType.includes("mpeg") || mediaType.includes("mp3") ? "mp3" : "audio";
-    const audioId = randomUUID();
-    const filename = `${audioId}.${ext}`;
-    fs.writeFileSync(path.join(AUDIO_DIR, filename), buffer);
-
+    ({ buffer, mediaType, voiceId, model } = await synthesizeVoice(narrationText, { voiceId: requestedVoiceId }));
     // No local mp3 decoder is wired, so duration is a rough estimate from
     // word count (~150 wpm) rather than a measured value — good enough to
     // show scene-timing intent, not claimed as exact.
     const wordCount = narrationText.trim().split(/\s+/).filter(Boolean).length;
-    const durationMs = Math.round((wordCount / 150) * 60 * 1000);
+    durationMs = Math.round((wordCount / 150) * 60 * 1000);
+    source = "live";
+  } catch (err) {
+    if (!allowLocalFallback) {
+      return res.status(502).json({ error: err.message });
+    }
+    ({ buffer, mediaType, durationMs } = generateLocalFallbackAudio(narrationText));
+    voiceId = "local-fallback";
+    model = "local-fallback";
+    source = "local_fallback";
+  }
+
+  try {
+    const ext = mediaType.includes("wav") ? "wav" : mediaType.includes("mpeg") || mediaType.includes("mp3") ? "mp3" : "audio";
+    const audioId = randomUUID();
+    const filename = `${audioId}.${ext}`;
+    fs.writeFileSync(path.join(AUDIO_DIR, filename), buffer);
 
     const approvedCount = approvedCountForFormat(contentItem.creator_id, null, "voice");
     const confidenceFlag = approvedCount < CONFIDENCE_THRESHOLD;
-    const confidenceReason = confidenceFlag
-      ? `Limited voice identity data (${approvedCount} approved example${approvedCount === 1 ? "" : "s"} on file) — treating as a first draft.`
-      : null;
+    const confidenceReason =
+      source === "local_fallback"
+        ? "Built locally — the live voice generation service was unavailable when this was generated."
+        : confidenceFlag
+        ? `Limited voice identity data (${approvedCount} approved example${approvedCount === 1 ? "" : "s"} on file) — treating as a first draft.`
+        : null;
 
     const now = new Date().toISOString();
     db.prepare(
-      `INSERT INTO audio_assets (id, content_item_id, draft_id, source_text, voice_id, provider, audio_url, duration_ms, memory_citations, confidence_flag, confidence_reason, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+      `INSERT INTO audio_assets (id, content_item_id, draft_id, source_text, voice_id, provider, audio_url, duration_ms, memory_citations, confidence_flag, confidence_reason, status, source, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
     ).run(
       audioId,
       contentItem.id,
@@ -598,6 +647,7 @@ app.post("/api/content/:id/voice", async (req, res) => {
       JSON.stringify(memory.all.map((m) => ({ id: m.id, category: m.category, content: m.content }))),
       confidenceFlag ? 1 : 0,
       confidenceReason,
+      source,
       now
     );
 
@@ -642,6 +692,207 @@ app.post("/api/voice/:id/feedback", (req, res) => {
   res.json(normalizeAudio(db.prepare("SELECT * FROM audio_assets WHERE id = ?").get(audio.id)));
 });
 
+// ---------- Video assembly (FR-24-30) ----------
+// Real pipeline: shorts_script draft -> LLM scene breakdown -> per-scene
+// image (Pollinations) + per-scene narration (Edge TTS) -> ffmpeg per-scene
+// clip -> concat into a final .mp4, with a sidecar .srt. This is an
+// "AI-assembled video" (script + AI images + AI voice, programmatically
+// edited) -- not a generative-video model. See README §16.
+
+function selectVideoMemoryForGeneration(creatorId) {
+  const entries = allMemoryEntries(creatorId).filter((e) => e.modality === "video");
+  const byCat = (cat) => entries.filter((e) => e.category === cat);
+  return {
+    editingStyle: byCat("video_editing_style").slice(-2),
+    hookStyle: byCat("video_hook_style").slice(-2),
+    captionStyle: byCat("video_caption_style").slice(-2),
+    transitionStyle: byCat("video_transition_style").slice(-2),
+    approved: entries.filter((e) => e.category === "approved_example").slice(-2),
+    rejected: entries.filter((e) => e.category === "rejected_example").slice(-2),
+    get all() {
+      return [...this.editingStyle, ...this.hookStyle, ...this.captionStyle, ...this.transitionStyle, ...this.approved, ...this.rejected];
+    },
+  };
+}
+
+function buildSceneImagePrompt(sceneVisual, visualMemory, videoMemory) {
+  const parts = [`A single video scene still frame: ${sceneVisual}`];
+  if (visualMemory.colors.length) parts.push(`Preferred colors/theme: ${visualMemory.colors.map((t) => t.content).join("; ")}`);
+  if (visualMemory.style.length) parts.push(`Visual style notes: ${visualMemory.style.map((t) => t.content).join("; ")}`);
+  if (videoMemory.editingStyle.length) parts.push(`Editing style: ${videoMemory.editingStyle.map((t) => t.content).join("; ")}`);
+  parts.push("Vertical 9:16 composition, no embedded text/words in the image.");
+  return parts.join("\n");
+}
+
+app.post("/api/content/:id/video", async (req, res) => {
+  const contentItem = db.prepare("SELECT * FROM content_items WHERE id = ?").get(req.params.id);
+  if (!contentItem) return res.status(404).json({ error: "content item not found" });
+
+  const draft = req.body.draft_id
+    ? db.prepare("SELECT * FROM drafts WHERE id = ? AND content_item_id = ?").get(req.body.draft_id, contentItem.id)
+    : db.prepare(
+        "SELECT * FROM drafts WHERE content_item_id = ? AND format = 'shorts_script' ORDER BY created_at DESC LIMIT 1"
+      ).get(contentItem.id);
+  if (!draft) {
+    return res.status(400).json({
+      error: "no shorts_script draft exists yet for this content item — generate one first",
+    });
+  }
+
+  const videoId = randomUUID();
+  const workDir = path.join(VIDEO_DIR, videoId);
+  fs.mkdirSync(workDir, { recursive: true });
+  const allowLocalFallback = req.body.allowLocalFallback === true;
+  let videoSource = "live";
+
+  try {
+    const { breakIntoScenes, buildSceneClip, concatClips, buildSrt } = require("./video");
+
+    let scenePlan;
+    try {
+      scenePlan = await breakIntoScenes(askMind, CONVERSATION_ALIAS, draft.text);
+    } catch (err) {
+      if (!allowLocalFallback) throw err;
+      scenePlan = breakIntoScenesLocal(draft.text);
+      videoSource = "local_fallback";
+    }
+
+    const visualMemory = selectVisualMemoryForGeneration(contentItem.creator_id, "shorts_script");
+    const voiceMemory = selectVoiceMemoryForGeneration(contentItem.creator_id);
+    const videoMemory = selectVideoMemoryForGeneration(contentItem.creator_id);
+    const voiceId = resolveVoiceId(voiceMemory);
+
+    const scenes = [];
+    const clipPaths = [];
+    let cursorMs = 0;
+
+    for (let i = 0; i < scenePlan.length; i++) {
+      const scene = scenePlan[i];
+
+      const imagePrompt = buildSceneImagePrompt(scene.visual, visualMemory, videoMemory);
+      let imageBuffer, mediaType;
+      try {
+        ({ buffer: imageBuffer, mediaType } = await generateImage(imagePrompt, { aspectRatio: "9:16" }));
+      } catch (err) {
+        if (!allowLocalFallback) throw err;
+        ({ buffer: imageBuffer, mediaType } = generateLocalFallbackImage(imagePrompt, "9:16"));
+        videoSource = "local_fallback";
+      }
+      const imageExt = mediaType.includes("svg") ? "svg" : mediaType.includes("png") ? "png" : mediaType.includes("webp") ? "webp" : "jpg";
+      const imagePath = path.join(workDir, `scene${i}.${imageExt}`);
+      fs.writeFileSync(imagePath, imageBuffer);
+
+      let audioBuffer, audioExt = "mp3";
+      try {
+        const { synthesizeVoice } = require("./voice");
+        ({ buffer: audioBuffer } = await synthesizeVoice(scene.narration, { voiceId }));
+      } catch (err) {
+        if (!allowLocalFallback) throw err;
+        ({ buffer: audioBuffer } = generateLocalFallbackAudio(scene.narration));
+        audioExt = "wav";
+        videoSource = "local_fallback";
+      }
+      const audioPath = path.join(workDir, `scene${i}.${audioExt}`);
+      fs.writeFileSync(audioPath, audioBuffer);
+
+      const clipPath = path.join(workDir, `scene${i}.mp4`);
+      const durationMs = await buildSceneClip({ imagePath, audioPath, outPath: clipPath });
+      clipPaths.push(clipPath);
+
+      scenes.push({
+        narration: scene.narration,
+        visual: scene.visual,
+        image_url: `/media/video/${videoId}/scene${i}.${imageExt}`,
+        audio_url: `/media/video/${videoId}/scene${i}.${audioExt}`,
+        start_ms: cursorMs,
+        end_ms: cursorMs + durationMs,
+      });
+      cursorMs += durationMs;
+    }
+
+    const finalVideoPath = path.join(workDir, "final.mp4");
+    await concatClips(clipPaths, finalVideoPath);
+
+    const srtContent = buildSrt(scenes.map((s) => ({ narration: s.narration, startMs: s.start_ms, endMs: s.end_ms })));
+    fs.writeFileSync(path.join(workDir, "captions.srt"), srtContent);
+
+    const approvedCount = approvedCountForFormat(contentItem.creator_id, null, "video");
+    const confidenceFlag = approvedCount < CONFIDENCE_THRESHOLD;
+    const confidenceReason =
+      videoSource === "local_fallback"
+        ? "One or more scenes were built locally — a live generation service was unavailable when this was created."
+        : confidenceFlag
+        ? `Limited video identity data (${approvedCount} approved example${approvedCount === 1 ? "" : "s"} on file) — treating as a first draft.`
+        : null;
+
+    const memoryUsed = videoMemory.all;
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO video_projects (id, content_item_id, draft_id, script, scenes, duration_ms, video_url, memory_citations, confidence_flag, confidence_reason, status, source, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+    ).run(
+      videoId,
+      contentItem.id,
+      draft.id,
+      draft.text,
+      JSON.stringify(scenes),
+      cursorMs,
+      `/media/video/${videoId}/final.mp4`,
+      JSON.stringify(memoryUsed.map((m) => ({ id: m.id, category: m.category, content: m.content }))),
+      confidenceFlag ? 1 : 0,
+      confidenceReason,
+      videoSource,
+      now
+    );
+
+    res.json(normalizeVideo(db.prepare("SELECT * FROM video_projects WHERE id = ?").get(videoId)));
+  } catch (err) {
+    fs.rmSync(workDir, { recursive: true, force: true });
+    res.status(502).json({ error: err.message });
+  }
+});
+
+function normalizeVideo(v) {
+  if (!v) return v;
+  return {
+    ...v,
+    scenes: JSON.parse(v.scenes),
+    memory_citations: JSON.parse(v.memory_citations),
+    confidence_flag: !!v.confidence_flag,
+    srt_url: v.video_url ? v.video_url.replace(/final\.mp4$/, "captions.srt") : null,
+  };
+}
+
+app.get("/api/content/:id/video", (req, res) => {
+  const videos = db
+    .prepare("SELECT * FROM video_projects WHERE content_item_id = ? ORDER BY created_at ASC")
+    .all(req.params.id);
+  res.json(videos.map(normalizeVideo));
+});
+
+app.post("/api/video/:id/feedback", (req, res) => {
+  const { status, note } = req.body;
+  if (!["approved", "rejected", "edited"].includes(status)) {
+    return res.status(400).json({ error: "status must be approved, rejected, or edited" });
+  }
+  const video = db.prepare("SELECT * FROM video_projects WHERE id = ?").get(req.params.id);
+  if (!video) return res.status(404).json({ error: "video not found" });
+
+  const contentItem = db.prepare("SELECT * FROM content_items WHERE id = ?").get(video.content_item_id);
+  db.prepare("UPDATE video_projects SET status = ?, feedback_note = ? WHERE id = ?").run(status, note || null, video.id);
+
+  if (status === "approved") {
+    insertMemoryEntry(contentItem.creator_id, "approved_example", video.script.slice(0, 2000), null, video.id, "video");
+  } else if (status === "rejected") {
+    insertMemoryEntry(contentItem.creator_id, "rejected_example", video.script.slice(0, 2000), null, video.id, "video");
+    if (note) insertMemoryEntry(contentItem.creator_id, "video_editing_style", note, null, video.id, "video");
+  } else if (status === "edited") {
+    if (note) insertMemoryEntry(contentItem.creator_id, "video_editing_style", note, null, video.id, "video");
+  }
+
+  res.json(normalizeVideo(db.prepare("SELECT * FROM video_projects WHERE id = ?").get(video.id)));
+});
+
 // ---------- Session diff (FR-15) ----------
 
 app.get("/api/content/:id/diff", (req, res) => {
@@ -675,6 +926,13 @@ app.get("/api/memory-graph", (req, res) => {
     .prepare(
       `SELECT audio_assets.* FROM audio_assets
        JOIN content_items ON content_items.id = audio_assets.content_item_id
+       WHERE content_items.creator_id = ?`
+    )
+    .all(creator.id);
+  const videos = db
+    .prepare(
+      `SELECT video_projects.* FROM video_projects
+       JOIN content_items ON content_items.id = video_projects.content_item_id
        WHERE content_items.creator_id = ?`
     )
     .all(creator.id);
@@ -716,6 +974,15 @@ app.get("/api/memory-graph", (req, res) => {
       format: null,
       created_at: a.created_at,
     })),
+    ...videos.map((v) => ({
+      id: v.id,
+      type: "video",
+      category: "video",
+      modality: "video",
+      label: "assembled video",
+      format: null,
+      created_at: v.created_at,
+    })),
   ];
 
   const edges = [];
@@ -735,6 +1002,12 @@ app.get("/api/memory-graph", (req, res) => {
     const citations = JSON.parse(a.memory_citations || "[]");
     for (const c of citations) {
       edges.push({ from: c.id, to: a.id });
+    }
+  }
+  for (const v of videos) {
+    const citations = JSON.parse(v.memory_citations || "[]");
+    for (const c of citations) {
+      edges.push({ from: c.id, to: v.id });
     }
   }
 

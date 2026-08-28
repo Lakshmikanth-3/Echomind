@@ -2,169 +2,220 @@
 
 import React, { useRef, useMemo, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { OrbitControls, Html } from '@react-three/drei';
 import * as THREE from 'three';
+import type { MemoryGraphNode as GraphNode, MemoryGraphEdge as GraphEdge } from '@/lib/api';
 
-// ─── Modality Colors ────────────────────────────────────────────────────────
-const ModalityColors: { [key: string]: string } = {
-  TEXT: '#90EE90',
-  VISUAL: '#00FF7F',
-  VIDEO: '#98FB98',
-  VOICE: '#FFFFFF',
+// ─── Vibrant Palette per Modality & Category ────────────────────────────────
+const ModalityColors: Record<string, string> = {
+  text: '#10B981',       // Emerald Mint
+  visual: '#06B6D4',     // Cyan Blue
+  voice: '#A855F7',      // Electric Violet
+  video: '#F59E0B',      // Warm Amber
+  memory: '#84CC16',     // Neon Lime
 };
 
-// ─── Demo Memory Data ───────────────────────────────────────────────────────
-const DemoNodes = [
-  { id: 0, modality: 'TEXT', category: 'TONE', content: 'Brand voice is analytical, witty, and authoritative.' },
-  { id: 1, modality: 'TEXT', category: 'BANNED_PHRASE', content: 'Do not use: "synergy", "paradigm shift", "revolutionary".' },
-  { id: 2, modality: 'TEXT', category: 'PREFERRED_STRUCTURE', content: 'X threads must start with a hook, followed by 3-5 subpoints.' },
-  { id: 3, modality: 'VISUAL', category: 'VISUAL_COLOR', content: 'Primary palette: HSL tailwind mint, sage, neon green.' },
-  { id: 4, modality: 'VISUAL', category: 'VISUAL_TYPOGRAPHY', content: 'Display typography: Italic Times New Roman.' },
-  { id: 5, modality: 'VISUAL', category: 'VISUAL_STYLE', content: 'Clean, minimalist glassmorphism interface style.' },
-  { id: 6, modality: 'VIDEO', category: 'VIDEO_HOOK_STYLE', content: 'First 3 seconds must have a dynamic text pop-up hook.' },
-  { id: 7, modality: 'VIDEO', category: 'VIDEO_TRANSITION_STYLE', content: 'Smooth whip-pans and light-leaks only.' },
-  { id: 8, modality: 'VOICE', category: 'VOICE_SELECTION', content: 'Narrator voice: ElevenLabs British male (Antony).' },
-  { id: 9, modality: 'VOICE', category: 'VOICE_SPEED', content: 'Voice narration speed should be 1.05x normal rate.' },
-];
+const FallbackColor = '#10B981';
 
-const DemoLinks = [
-  { source: 0, target: 1 },
-  { source: 0, target: 2 },
-  { source: 3, target: 4 },
-  { source: 3, target: 5 },
-  { source: 6, target: 7 },
-  { source: 8, target: 9 },
-  // Cross modality connections
-  { source: 0, target: 3 },
-  { source: 2, target: 6 },
-  { source: 1, target: 8 },
-];
+export type { GraphNode, GraphEdge };
 
-function GraphContent({ onNodeSelect }: { onNodeSelect: (node: typeof DemoNodes[0] | null) => void }) {
+function NodeMesh({
+  node,
+  position,
+  hovered,
+  selected,
+  onPointerOver,
+  onPointerOut,
+  onClick,
+}: {
+  node: GraphNode;
+  position: THREE.Vector3;
+  hovered: boolean;
+  selected: boolean;
+  onPointerOver: () => void;
+  onPointerOut: () => void;
+  onClick: () => void;
+}) {
+  const color = ModalityColors[node.modality] || ModalityColors[node.type] || FallbackColor;
+  const isMemory = node.type === 'memory';
+  const size = isMemory ? 0.32 : 0.24;
+
+  return (
+    <group position={position}>
+      <mesh
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          onPointerOver();
+        }}
+        onPointerOut={onPointerOut}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick();
+        }}
+        scale={selected ? 1.5 : hovered ? 1.3 : 1}
+      >
+        <sphereGeometry args={[size, 32, 32]} />
+        <meshStandardMaterial
+          color={color}
+          roughness={0.15}
+          metalness={0.3}
+          emissive={color}
+          emissiveIntensity={hovered || selected ? 0.7 : isMemory ? 0.35 : 0.2}
+        />
+      </mesh>
+
+      {/* Floating 3D Badge Label */}
+      {(hovered || selected || isMemory) && (
+        <Html
+          position={[0, size + 0.25, 0]}
+          center
+          distanceFactor={10}
+          style={{ pointerEvents: 'none' }}
+        >
+          <div
+            className={`px-2.5 py-1 rounded-full text-[11px] font-medium tracking-wide whitespace-nowrap shadow-lg backdrop-blur-md transition-all duration-200 border ${
+              selected
+                ? 'bg-emerald-950/90 text-emerald-300 border-emerald-400 ring-2 ring-emerald-400/50 scale-110'
+                : hovered
+                ? 'bg-slate-900/90 text-white border-slate-700 scale-105'
+                : 'bg-slate-950/70 text-slate-200 border-slate-800/80 opacity-90'
+            }`}
+          >
+            <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ backgroundColor: color }} />
+            {node.label || node.category || node.format || node.type}
+          </div>
+        </Html>
+      )}
+    </group>
+  );
+}
+
+function GraphContent({
+  nodes,
+  links,
+  selectedId,
+  onNodeSelect,
+}: {
+  nodes: GraphNode[];
+  links: GraphEdge[];
+  selectedId: string | null;
+  onNodeSelect: (node: GraphNode | null) => void;
+}) {
   const nodesRef = useRef<THREE.Group>(null);
-  const [hoveredId, setHoveredId] = useState<number | null>(null);
+  const linksRef = useRef<THREE.LineSegments>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
-  // Initialize node positions randomly
+  const idToIndex = useMemo(() => {
+    const m = new Map<string, number>();
+    nodes.forEach((n, i) => m.set(n.id, i));
+    return m;
+  }, [nodes]);
+
   const initialPositions = useMemo(() => {
-    return DemoNodes.map((_, idx) => {
-      const angle = (idx / DemoNodes.length) * Math.PI * 2;
-      const radius = 3.5 + Math.random() * 0.5;
+    return nodes.map((_, idx) => {
+      const angle = (idx / Math.max(nodes.length, 1)) * Math.PI * 2;
+      const radius = 3.2 + (idx % 3) * 0.7;
       return new THREE.Vector3(
         radius * Math.cos(angle),
-        (Math.random() - 0.5) * 2,
+        ((idx % 5) - 2) * 0.8,
         radius * Math.sin(angle)
       );
     });
-  }, []);
+  }, [nodes]);
 
-  // Simple spring-physics simulation (relaxation layout)
+  // Relaxation physics simulation
   useFrame(() => {
     if (!nodesRef.current) return;
     const meshes = nodesRef.current.children;
 
-    // 1. Repulsion between all nodes
-    for (let i = 0; i < DemoNodes.length; i++) {
+    for (let i = 0; i < nodes.length; i++) {
+      if (!meshes[i]) continue;
       const posI = meshes[i].position;
       const force = new THREE.Vector3();
 
-      for (let j = 0; j < DemoNodes.length; j++) {
-        if (i === j) continue;
+      for (let j = 0; j < nodes.length; j++) {
+        if (i === j || !meshes[j]) continue;
         const posJ = meshes[j].position;
         const dir = new THREE.Vector3().subVectors(posI, posJ);
         const dist = dir.length();
         if (dist < 0.1) continue;
 
-        // Repel force inversely proportional to distance
         dir.normalize();
-        force.addScaledVector(dir, 0.02 / (dist * dist));
+        force.addScaledVector(dir, 0.025 / (dist * dist));
       }
 
-      // Add attraction to center so nodes don't drift away
       const centerDir = new THREE.Vector3().set(0, 0, 0).sub(posI);
-      force.addScaledVector(centerDir, 0.005);
+      force.addScaledVector(centerDir, 0.004);
 
       posI.add(force);
     }
 
-    // 2. Attraction along links (springs)
-    for (const link of DemoLinks) {
-      const posSrc = meshes[link.source].position;
-      const posTgt = meshes[link.target].position;
+    // Spring attraction along links
+    for (const link of links) {
+      const srcIdx = idToIndex.get(link.from);
+      const tgtIdx = idToIndex.get(link.to);
+      if (srcIdx === undefined || tgtIdx === undefined || !meshes[srcIdx] || !meshes[tgtIdx]) continue;
+
+      const posSrc = meshes[srcIdx].position;
+      const posTgt = meshes[tgtIdx].position;
       const dir = new THREE.Vector3().subVectors(posTgt, posSrc);
       const dist = dir.length();
 
-      const targetLen = 2.0;
-      const springK = 0.01;
+      const targetLen = 1.8;
+      const springK = 0.012;
       const diff = dist - targetLen;
 
       dir.normalize();
       posSrc.addScaledVector(dir, diff * springK);
       posTgt.addScaledVector(dir, -diff * springK);
     }
-  });
 
-  // Calculate links render geometry
-  const linkPoints = useMemo(() => {
-    const pts: THREE.Vector3[] = [];
-    // Just a placeholder, we will read positions dynamically in useFrame
-    for (let i = 0; i < DemoLinks.length; i++) {
-      pts.push(new THREE.Vector3(), new THREE.Vector3());
+    // Update link lines geometry
+    if (linksRef.current) {
+      const positionsAttr = linksRef.current.geometry.attributes.position as THREE.BufferAttribute;
+      const array = positionsAttr.array as Float32Array;
+
+      links.forEach((link, idx) => {
+        const srcIdx = idToIndex.get(link.from);
+        const tgtIdx = idToIndex.get(link.to);
+        if (srcIdx === undefined || tgtIdx === undefined || !meshes[srcIdx] || !meshes[tgtIdx]) return;
+
+        const posSrc = meshes[srcIdx].position;
+        const posTgt = meshes[tgtIdx].position;
+
+        array[idx * 6] = posSrc.x;
+        array[idx * 6 + 1] = posSrc.y;
+        array[idx * 6 + 2] = posSrc.z;
+
+        array[idx * 6 + 3] = posTgt.x;
+        array[idx * 6 + 4] = posTgt.y;
+        array[idx * 6 + 5] = posTgt.z;
+      });
+
+      positionsAttr.needsUpdate = true;
     }
-    return pts;
-  }, []);
-
-  const linksRef = useRef<THREE.LineSegments>(null);
-
-  useFrame(() => {
-    if (!linksRef.current || !nodesRef.current) return;
-    const meshes = nodesRef.current.children;
-    const positionsAttr = linksRef.current.geometry.attributes.position as THREE.BufferAttribute;
-    const array = positionsAttr.array as Float32Array;
-
-    DemoLinks.forEach((link, idx) => {
-      const posSrc = meshes[link.source].position;
-      const posTgt = meshes[link.target].position;
-
-      array[idx * 6] = posSrc.x;
-      array[idx * 6 + 1] = posSrc.y;
-      array[idx * 6 + 2] = posSrc.z;
-
-      array[idx * 6 + 3] = posTgt.x;
-      array[idx * 6 + 4] = posTgt.y;
-      array[idx * 6 + 5] = posTgt.z;
-    });
-
-    positionsAttr.needsUpdate = true;
   });
 
   return (
     <>
-      <ambientLight intensity={0.6} />
-      <pointLight position={[10, 10, 10]} intensity={1.2} />
+      <ambientLight intensity={0.7} />
+      <directionalLight position={[10, 15, 10]} intensity={1.4} />
+      <pointLight position={[-10, -10, -5]} intensity={0.8} color="#06B6D4" />
+      <pointLight position={[10, 10, 5]} intensity={0.8} color="#10B981" />
 
       {/* Nodes */}
       <group ref={nodesRef}>
-        {DemoNodes.map((node, idx) => (
-          <mesh
+        {nodes.map((node, idx) => (
+          <NodeMesh
             key={node.id}
+            node={node}
             position={initialPositions[idx]}
-            onPointerOver={(e) => {
-              e.stopPropagation();
-              setHoveredId(node.id);
-            }}
+            hovered={hoveredId === node.id}
+            selected={selectedId === node.id}
+            onPointerOver={() => setHoveredId(node.id)}
             onPointerOut={() => setHoveredId(null)}
             onClick={() => onNodeSelect(node)}
-            scale={hoveredId === node.id ? 1.4 : 1}
-          >
-            <sphereGeometry args={[0.26, 16, 16]} />
-            <meshStandardMaterial
-              color={ModalityColors[node.modality]}
-              roughness={0.1}
-              metalness={0.2}
-              emissive={hoveredId === node.id ? ModalityColors[node.modality] : '#000000'}
-              emissiveIntensity={hoveredId === node.id ? 0.3 : 0}
-            />
-          </mesh>
+          />
         ))}
       </group>
 
@@ -173,24 +224,46 @@ function GraphContent({ onNodeSelect }: { onNodeSelect: (node: typeof DemoNodes[
         <bufferGeometry>
           <bufferAttribute
             attach="attributes-position"
-            args={[new Float32Array(DemoLinks.length * 6), 3]}
+            args={[new Float32Array(links.length * 6), 3]}
           />
         </bufferGeometry>
-        <lineBasicMaterial color="#98FB98" opacity={0.4} transparent linewidth={1.5} />
+        <lineBasicMaterial color="#34D399" opacity={0.35} transparent linewidth={1.5} />
       </lineSegments>
 
-      <OrbitControls enableZoom={true} enablePan={true} />
+      <OrbitControls enableZoom={true} enablePan={true} autoRotate autoRotateSpeed={0.5} />
     </>
   );
 }
 
-export default function MemoryGraphScene({ onNodeSelect }: { onNodeSelect: (node: typeof DemoNodes[0] | null) => void }) {
+export default function MemoryGraphScene({
+  nodes,
+  links,
+  selectedNodeId,
+  onNodeSelect,
+}: {
+  nodes: GraphNode[];
+  links: GraphEdge[];
+  selectedNodeId?: string | null;
+  onNodeSelect: (node: GraphNode | null) => void;
+}) {
   return (
-    <div className="w-full h-full min-h-[450px]">
-      <Canvas camera={{ position: [0, 0, 7], fov: 60 }}>
-        <GraphContent onNodeSelect={onNodeSelect} />
+    <div className="w-full h-full min-h-[480px] rounded-2xl overflow-hidden bg-slate-950/80 border border-slate-800/80 shadow-2xl relative">
+      <Canvas camera={{ position: [0, 0, 7.5], fov: 55 }}>
+        <GraphContent
+          nodes={nodes}
+          links={links}
+          selectedId={selectedNodeId || null}
+          onNodeSelect={onNodeSelect}
+        />
       </Canvas>
+
+      {/* Overlay Canvas Controls Info */}
+      <div className="absolute bottom-3 left-3 bg-slate-900/80 backdrop-blur-md border border-slate-800 px-3 py-1.5 rounded-lg text-[11px] text-slate-400 flex items-center gap-3">
+        <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-[#84CC16]" /> Memory Guidelines</span>
+        <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-[#10B981]" /> Text Drafts</span>
+        <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-[#06B6D4]" /> Visual</span>
+        <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-[#A855F7]" /> Voice</span>
+      </div>
     </div>
   );
 }
-export { DemoNodes };

@@ -6,8 +6,15 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
-    "test": "node --test"
+    "dev": "node --watch-path=src src/server.js",
+    "test": "node --test test/api.test.js",
+    "test:unit": "node --test test/unit/*.test.js",
+    "test:api": "node --test test/api/*.test.js",
+    "test:mocked": "node --test test/mocked/*.test.js",
+    "test:external": "node --test test/external/*.test.js",
+    "test:security": "node --test test/security/*.test.js",
+    "test:all": "node --test --test-concurrency=1 --test-reporter=junit --test-reporter-destination=test-results/backend.xml --test-reporter=spec --test-reporter-destination=stdout test/api.test.js test/unit/*.test.js test/api/*.test.js test/mocked/*.test.js test/external/*.test.js test/security/*.test.js",
+    "test:report": "node test/report/generate-report.js"
   },
   "dependencies": {
     "better-sqlite3": "^11.3.0",

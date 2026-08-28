@@ -13,7 +13,7 @@ module.exports = {
   },
   networks: {
     amoy: {
-      url: process.env.POLYGON_AMOY_RPC || "https://rpc-amoy.polygon.technology",
+      url: process.env.POLYGON_AMOY_RPC || "https://polygon-amoy-bor-rpc.publicnode.com",
       accounts: process.env.DEPLOYER_KEY ? [process.env.DEPLOYER_KEY] : [],
       chainId: 80002,
       gasPrice: 30000000000, // 30 gwei
@@ -38,4 +38,10 @@ module.exports = {
     enabled: process.env.REPORT_GAS !== undefined,
     currency: "USD",
   },
+  // Gated behind an env var so default `npx hardhat test` output (spec
+  // reporter) is unchanged — only used by `npm run test:report` in
+  // server/test/report/ to produce a machine-readable results file.
+  mocha: process.env.MOCHA_REPORTER
+    ? { reporter: process.env.MOCHA_REPORTER, reporterOptions: { output: process.env.MOCHA_REPORTER_OUTPUT } }
+    : {},
 };

@@ -24,26 +24,26 @@ const features = [
     title: "Voice Consistency Score",
     description: "Scores and matches voice speed, tone, selection, and language for brand audio assets.",
     stat: "Real",
-    statLabel: "ElevenLabs voice mapping"
+    statLabel: "Edge TTS voice mapping"
   },
   {
     icon: Film,
-    title: "Autonomous Video Assembly",
-    description: "Orchestrates LLM scene breakdown, automated asset generation, TTS alignment, and ffmpeg compilation.",
-    stat: "Zero",
-    statLabel: "manual editing"
+    title: "Session Diff & Voice Score",
+    description: "Compare a format's first draft against its latest session, and check a live 0-100 voice consistency score against your approved examples.",
+    stat: "Live",
+    statLabel: "real Minds API scoring"
   },
   {
     icon: ShieldAlert,
-    title: "On-Chain Attestations",
-    description: "Every asset generation is attested on-chain with IPFS hash verification, provider provenance, and cost tracking.",
-    stat: "Polygon",
-    statLabel: "Amoy testnet"
+    title: "Cited Memory Provenance",
+    description: "Every generated draft, image, and voiceover records exactly which memory entries informed it — a real, queryable citation trail.",
+    stat: "Live",
+    statLabel: "memory citations"
   },
   {
     icon: Award,
     title: "Immutable Feedback Loop",
-    description: "Approving or rejecting generated assets writes feedback directly on-chain and triggers memory updates.",
+    description: "Approving or rejecting generated assets writes feedback directly into brand memory and triggers memory updates.",
     stat: "Zero",
     statLabel: "mock data"
   },
@@ -84,7 +84,7 @@ export function FeatureSection() {
   const isInView = useInView(sectionRef, { once: true, margin: "-100px" })
 
   return (
-    <section className="relative py-24 bg-white overflow-hidden">
+    <section id="features" className="relative py-24 bg-white overflow-hidden">
       <div className="container mx-auto px-6 lg:px-12 relative z-10">
         {/* Section header */}
         <motion.div
@@ -98,10 +98,10 @@ export function FeatureSection() {
             Agent capabilities
           </span>
           <h2 className="display-text text-4xl md:text-6xl font-normal text-em-charcoal mb-6 italic">
-            Zero Mocks. Real APIs. Fully On-Chain.
+            Zero Mocks. Real APIs. Real Memory.
           </h2>
           <p className="text-lg text-muted-foreground max-w-xl mx-auto font-medium">
-            Every memory entry, campaign asset, feedback action, and creator identity lives permanently on Polygon PoS and decentralized storage.
+            Every memory entry, campaign asset, and feedback action is persisted server-side and referenced on every future generation.
           </p>
         </motion.div>
 

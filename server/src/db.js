@@ -93,6 +93,23 @@ CREATE TABLE IF NOT EXISTS audio_assets (
   created_at TEXT NOT NULL,
   FOREIGN KEY (content_item_id) REFERENCES content_items(id)
 );
+
+CREATE TABLE IF NOT EXISTS video_projects (
+  id TEXT PRIMARY KEY,
+  content_item_id TEXT NOT NULL,
+  draft_id TEXT,
+  script TEXT NOT NULL,
+  scenes TEXT NOT NULL DEFAULT '[]',
+  duration_ms INTEGER,
+  video_url TEXT,
+  memory_citations TEXT NOT NULL DEFAULT '[]',
+  confidence_flag INTEGER NOT NULL DEFAULT 0,
+  confidence_reason TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  feedback_note TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (content_item_id) REFERENCES content_items(id)
+);
 `);
 
 // Migration: memory_entries predates the multimodal (visual/video/voice) memory
@@ -103,6 +120,16 @@ CREATE TABLE IF NOT EXISTS audio_assets (
 const memoryEntryColumns = db.prepare("PRAGMA table_info(memory_entries)").all().map((c) => c.name);
 if (!memoryEntryColumns.includes("modality")) {
   db.exec("ALTER TABLE memory_entries ADD COLUMN modality TEXT NOT NULL DEFAULT 'text'");
+}
+
+// Migration: distinguishes real provider-generated assets from the explicit,
+// opt-in local-fallback path (used when a live external AI provider is
+// unreachable) so the two are never confused when inspecting records.
+for (const table of ["drafts", "image_assets", "audio_assets", "video_projects"]) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes("source")) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN source TEXT NOT NULL DEFAULT 'live'`);
+  }
 }
 
 module.exports = db;

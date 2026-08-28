@@ -1,7 +1,6 @@
 'use client';
 
 import { motion } from "framer-motion"
-import { ConnectButton } from "@rainbow-me/rainbowkit"
 
 export function CTASection() {
   return (
@@ -17,7 +16,7 @@ export function CTASection() {
           viewport={{ once: true }}
           transition={{ duration: 0.8 }}
         >
-          Your voice. Your visuals. Your memory. <span className="text-[#2E8B57]">On-chain.</span>
+          Your voice. Your visuals. Your memory. <span className="text-[#2E8B57]">Remembered.</span>
         </motion.h2>
 
         <motion.p
@@ -27,7 +26,7 @@ export function CTASection() {
           viewport={{ once: true }}
           transition={{ duration: 0.6, delay: 0.2 }}
         >
-          Register your brand identity on Polygon PoS and begin generating persistent multimodal campaigns with real provenance.
+          Start creating — free, no wallet required. Every draft, image, and voiceover builds your brand's persistent memory.
         </motion.p>
 
         <motion.div
@@ -37,7 +36,12 @@ export function CTASection() {
           viewport={{ once: true }}
           transition={{ duration: 0.6, delay: 0.4 }}
         >
-          <ConnectButton label="Connect Wallet & Start" />
+          <a
+            href="/studio"
+            className="px-8 py-3 bg-em-dark-green text-white rounded-md hover:bg-[#256e46] transition-all font-semibold text-sm tracking-wide shadow-sm"
+          >
+            Open the Studio
+          </a>
         </motion.div>
       </div>
     </section>

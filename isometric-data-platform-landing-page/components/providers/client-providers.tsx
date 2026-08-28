@@ -4,15 +4,21 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { WagmiProvider } from 'wagmi';
 import { RainbowKitProvider, lightTheme } from '@rainbow-me/rainbowkit';
-import { ApolloClient, InMemoryCache, ApolloProvider } from '@apollo/client';
+import { ApolloClient, InMemoryCache, HttpLink } from '@apollo/client';
+import { ApolloProvider } from '@apollo/client/react';
 import { wagmiConfig } from '@/lib/wagmi-config';
 
 // ─── TanStack Query Client ──────────────────────────────────────────────────
 const queryClient = new QueryClient();
 
 // ─── Apollo Client ──────────────────────────────────────────────────────────
+// Not used by the real EchoMind API (a plain REST client, see lib/api.ts) —
+// this stays wired only because it was already part of the scaffold and the
+// subgraph is real Phase 2 architecture, unused by the live product.
 const apolloClient = new ApolloClient({
-  uri: process.env.NEXT_PUBLIC_SUBGRAPH_MEMORY_URL || 'https://api.studio.thegraph.com/query/dummy', // Fallback for building/demo
+  link: new HttpLink({
+    uri: process.env.NEXT_PUBLIC_SUBGRAPH_MEMORY_URL || 'https://api.studio.thegraph.com/query/dummy',
+  }),
   cache: new InMemoryCache(),
 });
 

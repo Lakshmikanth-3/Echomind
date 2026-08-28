@@ -1,7 +1,6 @@
 'use client';
 
 import React from 'react';
-import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { motion } from 'framer-motion';
 import dynamic from 'next/dynamic';
 
@@ -41,7 +40,7 @@ export function HeroSection() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, delay: 0.4 }}
         >
-          Your Brand Memory. On-Chain. Forever.
+          Your Brand Memory. Persistent. Every Session.
         </motion.p>
 
         <motion.div
@@ -50,11 +49,12 @@ export function HeroSection() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, delay: 0.6 }}
         >
-          <ConnectButton label="Connect Wallet to Begin" />
-          
-          <button className="px-6 py-2.5 border border-em-dark-green text-em-dark-green rounded-md hover:bg-em-mint transition-all font-medium text-sm tracking-wide">
-            Watch Demo
-          </button>
+          <a
+            href="/studio"
+            className="px-8 py-3 bg-em-dark-green text-white rounded-md hover:bg-[#256e46] transition-all font-semibold text-sm tracking-wide shadow-sm"
+          >
+            Start Creating — Open Studio
+          </a>
         </motion.div>
       </div>
 

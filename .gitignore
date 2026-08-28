@@ -6,9 +6,14 @@ server/echomind.db-wal
 server/echomind.db-shm
 server/media/
 server/*.log
+server/test-results/
+server/junit-all.xml
 .claude/settings.local.json
 contracts/artifacts/
 contracts/cache/
+contracts/test-results.json
+isometric-data-platform-landing-page/test-results/
+isometric-data-platform-landing-page/playwright-report/
 .next/
 subgraph/*/build/
 subgraph/*/generated/

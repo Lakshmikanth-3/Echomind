@@ -2,12 +2,20 @@
 
 import { motion, useInView } from "framer-motion"
 import { useRef, useEffect, useState } from "react"
+import { listContent, getMemoryGraph } from "@/lib/api"
+import { useRefreshListener } from "@/lib/refresh-bus"
 
-const stats = [
-  { value: 50, suffix: "+", label: "On-Chain Tests Passed", color: "sage" },
-  { value: 18, suffix: "", label: "Memory Categories Logged", color: "light-green" },
-  { value: 0, suffix: "", label: "Zero Mock Data", color: "neon-green" },
-  { value: 100, suffix: "%", label: "Provenance Attested", color: "sage" },
+interface Stat {
+  value: number
+  suffix: string
+  label: string
+}
+
+const EMPTY_STATS: Stat[] = [
+  { value: 0, suffix: "", label: "Content Items Ingested" },
+  { value: 0, suffix: "", label: "Memory Entries Logged" },
+  { value: 0, suffix: "", label: "Approved Examples" },
+  { value: 0, suffix: "", label: "Assets Generated" },
 ]
 
 function AnimatedCounter({ 
@@ -54,6 +62,26 @@ function AnimatedCounter({
 export function StatsSection() {
   const ref = useRef(null)
   const isInView = useInView(ref, { once: true, margin: "-100px" })
+  const [stats, setStats] = useState<Stat[]>(EMPTY_STATS)
+
+  const loadStats = () => {
+    Promise.all([listContent(), getMemoryGraph()]).then(([items, graph]) => {
+      const memoryNodes = graph.nodes.filter((n) => n.type === "memory")
+      const approved = memoryNodes.filter((n) => n.category === "approved_example")
+      const assetNodes = graph.nodes.filter((n) => n.type === "draft" || n.type === "image" || n.type === "audio")
+      setStats([
+        { value: items.length, suffix: "", label: "Content Items Ingested" },
+        { value: memoryNodes.length, suffix: "", label: "Memory Entries Logged" },
+        { value: approved.length, suffix: "", label: "Approved Examples" },
+        { value: assetNodes.length, suffix: "", label: "Assets Generated" },
+      ])
+    })
+  }
+
+  useEffect(() => {
+    loadStats()
+  }, [])
+  useRefreshListener(loadStats)
 
   return (
     <section ref={ref} className="py-16 bg-[#F0FFF4]/40 border-y border-[#90EE90]/20 relative overflow-hidden">

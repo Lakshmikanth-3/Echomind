@@ -443,9 +443,19 @@ npm run dev              # http://localhost:3000 — serves both the API and the
 
 Open `http://localhost:3000`. That page (`public/index.html` + `app.js`) *is* the product: paste source content, generate text/image/voice, approve/reject with notes, watch the memory graph and nudge banner update in real time.
 
+### A second real client: the Next.js / Three.js studio
+
+`isometric-data-platform-landing-page/` is now a second, fully wired client against the same live API (`server/src/server.js`) — same ingest → generate → feedback → memory-graph flow as `public/`, styled with the 3D/shadcn design system. It calls the real API, not hardcoded demo data; wallet-connect UI and "on-chain" copy were removed since the live product needs neither. With the API server already running on `:3000`:
+
+```bash
+cd isometric-data-platform-landing-page
+pnpm install
+pnpm dev              # http://localhost:3001 — NEXT_PUBLIC_API_BASE_URL (.env.local) points it at :3000
+```
+
 ### Everything below is Phase 2 architecture — not required to run or judge the demo
 
-The contracts, subgraphs, and Next.js/Three.js page were built to prove out an on-chain persistence layer, but none of it is deployed or wired into the live demo path (see [§16](#16-current-status-whats-real-vs-planned)). They're included in the repo as evidence of the design, not as something you need to stand up.
+The contracts and subgraphs were built to prove out an on-chain persistence layer, but none of it is deployed or wired into the live demo path (see [§16](#16-current-status-whats-real-vs-planned)). They're included in the repo as evidence of the design, not as something you need to stand up.
 
 ```bash
 # Smart contracts (written + tested, not deployed — needs a funded Amoy wallet)
@@ -453,10 +463,6 @@ cd contracts && npm install && npm test
 
 # Subgraphs (needs contracts deployed first)
 cd subgraph/echomind-memory && npm install && npm run codegen && npm run build
-
-# Three.js/Next.js landing page (marketing splash — uses hardcoded demo data,
-# does not call the real API; not the app judges should evaluate)
-cd isometric-data-platform-landing-page && pnpm install && pnpm dev
 ```
 
 ---
@@ -491,18 +497,19 @@ All secrets live in a single root `.env` (gitignored). See `.env.example` for th
 
 ## 14. How to Use EchoMind (Step-by-Step)
 
-This is the real flow through `public/index.html` + `app.js` — no wallet connection, no registration screen; a single-creator workspace is created automatically on first load (rename it via "edit" next to the creator name in the header).
+This is the real flow through the Studio panel at `http://localhost:3001` (or the equivalent `public/index.html` + `app.js` reference client, when its UI is enabled) — no wallet connection, no registration screen; a single-creator workspace is created automatically on first load (rename it via "edit" next to the creator name in the header).
 
 1. **Paste your source content** — a blog post, transcript, or long-form draft — into the left panel, and pick which text formats to generate (X thread, Instagram, LinkedIn, Shorts script).
 2. **Hit "Ingest & generate."** EchoMind retrieves your memory (tone, banned phrases, approved/rejected examples), builds a primed prompt per format, and calls the real Minds API.
 3. **Generate images and voice** from the Images/Voice panels for the same content item — both are free and need no API key (Pollinations.ai for images, Microsoft Edge TTS for voice).
-4. **Review each asset.** Every draft, image, and voiceover shows exactly which memory entries were cited to produce it, plus a low-confidence flag when there isn't much prior approved data yet.
-5. **Give feedback** on any draft/image/voiceover:
+4. **Assemble a video** from the Video panel — requires a `shorts_script` draft; breaks it into scenes (real LLM call), generates a real image + narration per scene, then assembles a real, playable .mp4 with ffmpeg (with a sidecar .srt captions file).
+5. **Review each asset.** Every draft, image, voiceover, and video shows exactly which memory entries were cited to produce it, plus a low-confidence flag when there isn't much prior approved data yet.
+6. **Give feedback** on any draft/image/voiceover/video:
    - **Approve** → the asset itself becomes a new `approved_example` memory entry.
-   - **Reject** (with an optional note) → becomes a `rejected_example`, and the note becomes a domain-specific memory entry (`banned_phrase` for text, `visual_style` for images, `voice_tone` for voice).
+   - **Reject** (with an optional note) → becomes a `rejected_example`, and the note becomes a domain-specific memory entry (`banned_phrase` for text, `visual_style` for images, `voice_tone` for voice, `video_editing_style` for video).
    - **Edit-with-note** → the note becomes a new memory entry in that same domain.
-6. **Come back later.** Open campaigns (formats you haven't approved yet) show up automatically as a nudge banner, flagged as stale once they've waited 4+ hours — you never lose track of half-finished work.
-7. **Watch your memory graph grow.** The Memory Graph panel visualizes every memory entry and which generated assets cite it — a live map of your evolving brand voice, built from real data, not the hardcoded demo graph in the Three.js landing page.
+7. **Come back later.** Open campaigns (formats you haven't approved yet) show up automatically as a nudge banner, flagged as stale once they've waited 4+ hours — you never lose track of half-finished work.
+8. **Watch your memory graph grow.** The Memory Graph panel visualizes every memory entry and which generated assets cite it — a live map of your evolving brand voice, built from real data. The Next.js/Three.js studio's memory graph (§12) shows the same live data in a 3D view.
 
 ---
 
@@ -522,19 +529,19 @@ cd server && npm test
 
 Per this project's own rule (see `PRD.md` §0): **nothing here is faked.** Anything not yet wired to a real provider or a real deployment is explicitly marked below rather than simulated.
 
-**Video assembly and blockchain deployment are architected but deferred to Phase 2 to ensure all demonstrated features are fully functional and real.** Judges should evaluate the app at `public/` (served by `server/`) — that is the real, working product.
+**Nothing below is faked — anything not yet wired to a real provider or deployment is explicitly marked, not simulated.** Judges should evaluate the app at `http://localhost:3001` (the Next.js/Three.js studio, `isometric-data-platform-landing-page/`) — that is the real, working product. `public/` (served on `:3000`) is a plain-HTML reference implementation of the same API; its UI is currently disabled (the Express server no longer serves it) so `:3001` is the one live UI.
 
 | Capability | Status |
 |---|---|
 | Text generation (Minds) | ✅ Live — real API calls, real replies |
 | Image generation (Pollinations.ai) | ✅ Live — real generated images, free, no API key |
 | Voice synthesis (Microsoft Edge TTS) | ✅ Live — real generated audio, free, no API key. (ElevenLabs was tried first; its free tier auto-blocked itself as "unusual activity" from this dev environment's IP, so we switched providers rather than fake audio.) |
-| Video assembly (ffmpeg) | 🚧 **Planned / Integration Required** — UI button is present and disabled with that label; no ffmpeg pipeline wired, not faked |
-| Feedback → memory loop | ✅ Live, working end-to-end in SQLite, across text/image/voice |
+| Video assembly (ffmpeg) | ✅ Live — real pipeline: shorts_script draft → LLM scene breakdown (Minds) → per-scene image (Pollinations) + narration (Edge TTS) → ffmpeg per-scene clip → concat into a real playable .mp4 with a sidecar .srt. Verified end-to-end with a real 44s video. Labeled "AI-assembled video" (script + AI images + AI voice, programmatically edited) — not a generative-video model, see `PRD.md` §4.7/FR-28. |
+| Feedback → memory loop | ✅ Live, working end-to-end in SQLite, across text/image/voice/video |
 | Autonomous nudge (stale campaigns) | ✅ Live — banner flags campaigns open 4+ hours with no scheduler required (checked on page load) |
-| Smart contracts (7x) | ✅ Written + tested, ⚠️ not deployed — **out of scope for this submission by decision**, not a blocker (see §9 of `PRD.md`) |
-| On-chain memory/attestation writes, IPFS pinning, The Graph subgraphs | ⚠️ Code exists, none of it is exercised by the live demo path — SQLite is the real, only source of truth for the submission |
-| Three.js/Next.js landing page | 🎨 Renders, but is a **static marketing page with hardcoded demo data** — it makes no calls to the real API and its "on-chain" labels don't reflect anything deployed. Not part of the functional product; do not judge persistence/memory claims against it. `public/index.html` is the real app. |
+| Smart contracts (7x) | ✅ Written + tested (50/50 passing) — deployment to Amoy is queued: a fresh deployer wallet was generated, funding via the public faucet is pending, deploy script (`contracts/scripts/deploy.js`) runs the moment it's funded |
+| On-chain memory/attestation writes, IPFS pinning, The Graph subgraphs | ⚠️ Code exists, not yet exercised by the live demo path pending contract deployment above — SQLite remains the real, authoritative source of truth for the submission regardless |
+| Three.js/Next.js landing page | ✅ Live — wired to the real API (`lib/api.ts`), same functional surface as `public/index.html` (ingest, generate, feedback, memory graph, asset gallery), on a separate dev port (`:3001`). Wallet-connect UI and "on-chain" copy were removed from this page since the live product needs neither; chain/contracts remain Phase 2/not deployed. |
 | Wallet auth (SIWE) | ⚠️ Code exists (`server/src/auth.js`), no route requires it — the app is fully usable without a wallet |
 | Multi-language, auto-publish, voice cloning | ❌ Out of scope for MVP (see `PRD.md` §2.3) |
 
@@ -542,7 +549,7 @@ Per this project's own rule (see `PRD.md` §0): **nothing here is faked.** Anyth
 
 ## 17. Known Limitations
 
-- The backend currently persists primary state in **SQLite**, not Postgres — the chain is meant to be the ultimate source of truth, but the live request path reads/writes SQLite for speed, with on-chain writes happening as a secondary, best-effort step.
-- Two frontends exist in this repo (the Next.js/Three.js app and a lightweight static `public/` client). The Next.js app is the primary demo target.
+- The backend currently persists primary state in **SQLite**, not Postgres — the chain is meant to be the ultimate source of truth once deployed, but the live request path reads/writes SQLite for speed; on-chain writes remain a secondary, best-effort step gated behind `chain.isDeployed()` until contracts are actually deployed (§16).
+- Two frontends exist in this repo, both real and wired to the same live API: the Next.js/Three.js studio (`:3001`, the live UI) and a plain-HTML reference client (`public/`, API-only on `:3000` currently — its static UI is disabled).
 - Job queue defaults to in-process execution; set `REDIS_URL` to enable BullMQ for real concurrent job processing.
-- Confidence flags on generated drafts/images (`confidence_flag`) tell you when there isn't enough approved history yet to trust the output as "on-voice" — treat those as first drafts.
+- Confidence flags on generated drafts/images/voiceovers/videos (`confidence_flag`) tell you when there isn't enough approved history yet to trust the output as "on-voice" — treat those as first drafts.

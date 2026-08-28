@@ -3,17 +3,25 @@
 import { useState, useEffect } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { Menu, X } from "lucide-react"
-import { ConnectButton } from "@rainbow-me/rainbowkit"
+import { usePathname } from "next/navigation"
 import { cn } from "@/lib/utils"
 
-const navLinks = [
-  { label: "Pipeline", href: "#pipeline" },
-  { label: "Features", href: "#features" },
+const LANDING_LINKS = [
+  { label: "Studio", href: "/studio" },
+  { label: "Pipeline", href: "/#pipeline" },
+  { label: "Features", href: "/#features" },
+]
+
+const STUDIO_LINKS = [
+  { label: "Home", href: "/" },
   { label: "Memory Graph", href: "#graph" },
   { label: "Gallery", href: "#gallery" },
 ]
 
 export function Navbar() {
+  const pathname = usePathname()
+  const isStudioPage = pathname?.startsWith("/studio")
+  const navLinks = isStudioPage ? STUDIO_LINKS : LANDING_LINKS
   const [isScrolled, setIsScrolled] = useState(false)
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
 
@@ -42,7 +50,7 @@ export function Navbar() {
         <div className="container mx-auto px-6 lg:px-12">
           <nav className="flex items-center justify-between h-16 lg:h-20">
             {/* Logo */}
-            <a href="#" className="flex items-center gap-2">
+            <a href="/" className="flex items-center gap-2">
               <div className="w-8 h-8 rounded-lg bg-[#F0FFF4] border border-[#90EE90]/30 flex items-center justify-center">
                 <span className="text-[#2E8B57] font-bold text-sm display-text italic">EM</span>
               </div>
@@ -64,7 +72,12 @@ export function Navbar() {
 
             {/* Desktop CTAs */}
             <div className="hidden lg:flex items-center gap-4">
-              <ConnectButton showBalance={false} />
+              <a
+                href={isStudioPage ? "#studio" : "/studio"}
+                className="px-5 py-2 rounded-md bg-[#2E8B57] text-white text-sm font-semibold hover:bg-[#256e46] transition-colors"
+              >
+                {isStudioPage ? "New Content" : "Get Started"}
+              </a>
             </div>
 
             {/* Mobile Menu Button */}
@@ -103,7 +116,13 @@ export function Navbar() {
                 ))}
               </nav>
               <div className="flex flex-col gap-4 mt-8">
-                <ConnectButton />
+                <a
+                  href={isStudioPage ? "#studio" : "/studio"}
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="px-5 py-3 rounded-md bg-[#2E8B57] text-white text-center text-sm font-semibold hover:bg-[#256e46] transition-colors"
+                >
+                  {isStudioPage ? "New Content" : "Get Started"}
+                </a>
               </div>
             </div>
           </motion.div>

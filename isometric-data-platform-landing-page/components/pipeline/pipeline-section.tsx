@@ -17,7 +17,7 @@ export function PipelineSection() {
           Continuous Content Assembly
         </h2>
         <p className="text-muted-foreground max-w-xl mx-auto mb-12 font-medium">
-          Watch your assets transform dynamically from raw ingestion through understanding, memories lookup, media generation, to on-chain publication.
+          Watch your assets transform dynamically from raw ingestion through understanding, memory lookup, and media generation — ready for you to review and approve.
         </p>
       </div>
 
@@ -28,7 +28,7 @@ export function PipelineSection() {
         <div className="absolute inset-0 pointer-events-none flex justify-between items-center px-12">
           <span className="display-text text-lg text-em-dark-green bg-white/90 border border-[#90EE90]/20 px-3 py-1 rounded-md shadow-sm italic">Ingest</span>
           <span className="display-text text-lg text-em-dark-green bg-white/90 border border-[#90EE90]/20 px-3 py-1 rounded-md shadow-sm italic">Generate</span>
-          <span className="display-text text-lg text-em-dark-green bg-white/90 border border-[#90EE90]/20 px-3 py-1 rounded-md shadow-sm italic">Publish</span>
+          <span className="display-text text-lg text-em-dark-green bg-white/90 border border-[#90EE90]/20 px-3 py-1 rounded-md shadow-sm italic">Review</span>
         </div>
       </div>
     </section>

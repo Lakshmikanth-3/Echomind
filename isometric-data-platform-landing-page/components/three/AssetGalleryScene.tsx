@@ -2,65 +2,59 @@
 
 import React, { useRef, useState, useMemo } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { OrbitControls, Html } from '@react-three/drei';
 import * as THREE from 'three';
+import type { AssetCard } from '@/lib/api';
 
-const AssetCards = [
-  { id: 0, type: 'TEXT', provider: 'Minds AI', cost: '0.00 MATIC', ratio: 'N/A', color: '#90EE90' },
-  { id: 1, type: 'IMAGE', provider: 'OpenRouter', cost: '0.03 MATIC', ratio: '16:9', color: '#00FF7F' },
-  { id: 2, type: 'VOICE', provider: 'ElevenLabs', cost: '0.005 MATIC', ratio: 'N/A', color: '#FFFFFF' },
-  { id: 3, type: 'VIDEO', provider: 'FFmpeg', cost: '0.01 MATIC', ratio: '9:16', color: '#98FB98' },
-  { id: 4, type: 'IMAGE', provider: 'OpenRouter', cost: '0.03 MATIC', ratio: '1:1', color: '#2E8B57' },
-  { id: 5, type: 'TEXT', provider: 'Minds AI', cost: '0.00 MATIC', ratio: 'N/A', color: '#F0FFF4' },
-];
+const TypeColors: Record<string, string> = {
+  TEXT: '#10B981',
+  IMAGE: '#06B6D4',
+  VOICE: '#A855F7',
+  VIDEO: '#F59E0B',
+};
 
 function CardMesh({
   card,
   index,
   mouse,
 }: {
-  card: typeof AssetCards[0];
+  card: AssetCard;
   index: number;
   mouse: React.MutableRefObject<[number, number]>;
 }) {
   const meshRef = useRef<THREE.Mesh>(null);
   const [hovered, setHovered] = useState(false);
-  const [flipped, setFlipped] = useState(false);
 
-  // Position calculation
   const position = useMemo(() => {
-    const x = ((index % 3) - 1) * 3;
-    const y = (index < 3 ? 1 : -1) * 1.8;
-    const z = (index % 2 === 0 ? 0.5 : -0.5);
+    const cols = 3;
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    const x = (col - 1) * 3.2;
+    const y = (1 - row) * 2.2;
+    const z = (index % 2 === 0 ? 0.3 : -0.3);
     return new THREE.Vector3(x, y, z);
   }, [index]);
 
-  // Handle rotation/tilting and flipping animation in useFrame
   useFrame(({ clock }) => {
     if (!meshRef.current) return;
-    
-    // 1. Slow idle float
-    const floatOffset = Math.sin(clock.getElapsedTime() + index) * 0.1;
+    const floatOffset = Math.sin(clock.getElapsedTime() * 1.5 + index) * 0.08;
     meshRef.current.position.y = position.y + floatOffset;
 
-    // 2. Parallax drift based on mouse coordinate pointer
-    const mouseX = mouse.current[0] * 0.5;
-    const mouseY = mouse.current[1] * 0.5;
-    meshRef.current.position.x = THREE.MathUtils.lerp(meshRef.current.position.x, position.x - mouseX, 0.05);
+    const mouseX = mouse.current[0] * 0.4;
+    const mouseY = mouse.current[1] * 0.4;
 
-    // 3. Flipped state interpolation
-    const targetYRotation = flipped ? Math.PI : 0;
-    meshRef.current.rotation.y = THREE.MathUtils.lerp(meshRef.current.rotation.y, targetYRotation, 0.1);
-
-    // 4. Hover tilt
-    if (hovered && !flipped) {
-      meshRef.current.rotation.x = THREE.MathUtils.lerp(meshRef.current.rotation.x, -mouseY * 0.3, 0.1);
-      meshRef.current.rotation.y = THREE.MathUtils.lerp(meshRef.current.rotation.y, mouseX * 0.3, 0.1);
-    } else if (!flipped) {
+    if (hovered) {
+      meshRef.current.rotation.x = THREE.MathUtils.lerp(meshRef.current.rotation.x, -mouseY * 0.25, 0.1);
+      meshRef.current.rotation.y = THREE.MathUtils.lerp(meshRef.current.rotation.y, mouseX * 0.25, 0.1);
+      meshRef.current.scale.lerp(new THREE.Vector3(1.06, 1.06, 1.06), 0.1);
+    } else {
       meshRef.current.rotation.x = THREE.MathUtils.lerp(meshRef.current.rotation.x, 0, 0.1);
       meshRef.current.rotation.y = THREE.MathUtils.lerp(meshRef.current.rotation.y, 0, 0.1);
+      meshRef.current.scale.lerp(new THREE.Vector3(1, 1, 1), 0.1);
     }
   });
+
+  const accentColor = TypeColors[card.type] || '#10B981';
 
   return (
     <mesh
@@ -71,27 +65,70 @@ function CardMesh({
         setHovered(true);
       }}
       onPointerOut={() => setHovered(false)}
-      onClick={(e) => {
-        e.stopPropagation();
-        setFlipped(!flipped);
-      }}
     >
-      <boxGeometry args={[2.2, 1.4, 0.08]} />
-      {/* Box material - front shows solid color, back shows dark green */}
+      <boxGeometry args={[2.7, 1.7, 0.08]} />
       <meshStandardMaterial
-        color={hovered ? '#00FF7F' : card.color}
-        roughness={0.1}
-        metalness={0.3}
+        color={hovered ? '#1E293B' : '#0F172A'}
+        roughness={0.2}
+        metalness={0.5}
+        emissive={accentColor}
+        emissiveIntensity={hovered ? 0.25 : 0.08}
       />
+
+      {/* HTML Overlay on Card Surface */}
+      <Html
+        transform
+        distanceFactor={4.5}
+        position={[0, 0, 0.05]}
+        style={{ pointerEvents: 'none' }}
+      >
+        <div className="w-[260px] h-[160px] p-3 rounded-xl bg-slate-900/90 backdrop-blur-md border border-slate-800 flex flex-col justify-between shadow-xl text-left select-none">
+          <div className="flex justify-between items-center">
+            <span
+              className="px-2 py-0.5 rounded text-[10px] font-bold tracking-wider uppercase"
+              style={{ backgroundColor: `${accentColor}25`, color: accentColor, border: `1px solid ${accentColor}40` }}
+            >
+              {card.type}
+            </span>
+            <span className="text-[10px] font-mono text-slate-400">{card.provider}</span>
+          </div>
+
+          {/* Preview Content */}
+          {card.type === 'IMAGE' && card.url ? (
+            <div className="w-full h-[85px] rounded-lg overflow-hidden border border-slate-800 my-1 bg-slate-950">
+              <img src={card.url} alt="Generated Asset" className="w-full h-full object-cover" />
+            </div>
+          ) : card.type === 'VOICE' ? (
+            <div className="w-full h-[85px] rounded-lg bg-slate-950/80 border border-slate-800 p-2 flex flex-col justify-center items-center my-1 gap-1">
+              <div className="flex items-center gap-1">
+                {[40, 70, 30, 90, 50, 80, 40, 60, 30].map((h, i) => (
+                  <span key={i} className="w-1 rounded-full bg-purple-400" style={{ height: `${h}%` }} />
+                ))}
+              </div>
+              <span className="text-[10px] text-purple-300 font-mono">Edge TTS ({card.ratioOrDuration})</span>
+            </div>
+          ) : (
+            <div className="w-full h-[85px] rounded-lg bg-slate-950/60 border border-slate-800/80 p-2 my-1 overflow-hidden">
+              <p className="text-[10px] text-slate-300 line-clamp-3 leading-snug">
+                Repurposed brand draft with memory citations...
+              </p>
+            </div>
+          )}
+
+          <div className="flex justify-between items-center text-[10px] text-slate-400 pt-1 border-t border-slate-800/80 font-mono">
+            <span>Cost: {card.cost}</span>
+            <span>{card.ratioOrDuration}</span>
+          </div>
+        </div>
+      </Html>
     </mesh>
   );
 }
 
-function GalleryContent() {
+function GalleryContent({ cards }: { cards: AssetCard[] }) {
   const mouse = useRef<[number, number]>([0, 0]);
   const { size } = useThree();
 
-  // Track cursor position
   React.useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       mouse.current = [
@@ -105,11 +142,11 @@ function GalleryContent() {
 
   return (
     <>
-      <ambientLight intensity={0.6} />
+      <ambientLight intensity={0.8} />
       <directionalLight position={[0, 10, 10]} intensity={1.5} />
-      <pointLight position={[0, -5, 5]} intensity={1} color="#90EE90" />
+      <pointLight position={[0, -5, 5]} intensity={1} color="#06B6D4" />
 
-      {AssetCards.map((card, idx) => (
+      {cards.slice(0, 6).map((card, idx) => (
         <CardMesh key={card.id} card={card} index={idx} mouse={mouse} />
       ))}
 
@@ -118,11 +155,11 @@ function GalleryContent() {
   );
 }
 
-export default function AssetGalleryScene() {
+export default function AssetGalleryScene({ cards }: { cards: AssetCard[] }) {
   return (
-    <div className="w-full h-full min-h-[450px]">
-      <Canvas camera={{ position: [0, 0, 6.5], fov: 60 }}>
-        <GalleryContent />
+    <div className="w-full h-full min-h-[480px] rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-2xl relative">
+      <Canvas camera={{ position: [0, 0, 6.8], fov: 55 }}>
+        <GalleryContent cards={cards} />
       </Canvas>
     </div>
   );
